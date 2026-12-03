@@ -33,7 +33,9 @@ export type VendorKind =
   | "steam"
   | "winget-hwinfo"
   | "winget-antigravity"
-  | "winget-foxit";
+  | "winget-foxit"
+  | "winget-afterburner"
+  | "winget-ipscanner";
 
 const ANYDESK_URL_RE = /^https:\/\/download\.anydesk\.com\/AnyDesk\.exe$/i;
 const ULTRAVIEWER_URL_RE =
@@ -93,6 +95,10 @@ const WINGET_ANTIGRAVITY_RE =
   /^https:\/\/storage\.googleapis\.com\/antigravity-public\/antigravity-hub\/[^/]+\/windows-x64\/Antigravity-x64\.exe$/i;
 const WINGET_FOXIT_RE =
   /^https:\/\/cdn01\.foxitsoftware\.com\/product\/reader\/desktop\/win\/[^/]+\/FoxitPDFReader[^/]+\.exe$/i;
+const WINGET_AFTERBURNER_RE =
+  /^https:\/\/(?:ftp\.nluug\.nl\/pub\/games\/PC\/guru3d\/afterburner\/|download\.msi\.com\/uti_exe\/vga\/).*Afterburner.*\.zip$/i;
+const WINGET_IPSCANNER_RE =
+  /^https:\/\/download\.advanced-ip-scanner\.com\/download\/files\/Advanced_IP_Scanner_[0-9.]+\.exe$/i;
 
 const FETCH_TIMEOUT_MS = 8_000;
 const FETCH_HEADERS = { "User-Agent": "anubis-tool-hub" };
@@ -147,6 +153,8 @@ export function detectVendorKind(
   if (WINGET_HWINFO_RE.test(url)) return "winget-hwinfo";
   if (WINGET_ANTIGRAVITY_RE.test(url)) return "winget-antigravity";
   if (WINGET_FOXIT_RE.test(url)) return "winget-foxit";
+  if (WINGET_AFTERBURNER_RE.test(url)) return "winget-afterburner";
+  if (WINGET_IPSCANNER_RE.test(url)) return "winget-ipscanner";
   return null;
 }
 
@@ -942,17 +950,15 @@ export async function syncVendorTool(
       });
     }
 
-    if (
-      kind === "winget-hwinfo" ||
-      kind === "winget-antigravity" ||
-      kind === "winget-foxit"
-    ) {
-      const pkgPath =
-        kind === "winget-hwinfo"
-          ? "r/REALiX/HWiNFO"
-          : kind === "winget-antigravity"
-            ? "g/Google/Antigravity"
-            : "f/Foxit/FoxitReader/Inno";
+    const WINGET_PKG_PATHS: Partial<Record<VendorKind, string>> = {
+      "winget-hwinfo": "r/REALiX/HWiNFO",
+      "winget-antigravity": "g/Google/Antigravity",
+      "winget-foxit": "f/Foxit/FoxitReader/Inno",
+      "winget-afterburner": "g/Guru3D/Afterburner",
+      "winget-ipscanner": "f/Famatech/AdvancedIPScanner",
+    };
+    const pkgPath = WINGET_PKG_PATHS[kind];
+    if (pkgPath) {
       const ghHeaders: Record<string, string> = {
         Accept: "application/vnd.github+json",
         "User-Agent": "anubis-tool-hub",

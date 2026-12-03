@@ -1149,6 +1149,20 @@ describe("security hardening helpers", () => {
           "https://cdn01.foxitsoftware.com/product/reader/desktop/win/2025.2.0/FoxitPDFReader20252_L10N_Setup_Prom_x64.exe",
       })
     ).toBe("winget-foxit");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url:
+          "https://ftp.nluug.nl/pub/games/PC/guru3d/afterburner/[Guru3D]-MSIAfterburnerSetup466Build16757.zip",
+      })
+    ).toBe("winget-afterburner");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url:
+          "https://download.advanced-ip-scanner.com/download/files/Advanced_IP_Scanner_2.5.4594.1.exe",
+      })
+    ).toBe("winget-ipscanner");
 
     expect(
       parseEdgeEnterpriseRelease([
@@ -1259,6 +1273,21 @@ describe("security hardening helpers", () => {
       url: "https://example.com/app-x64.exe",
       sha256: "a".repeat(64),
       filename: "app-x64.exe",
+    });
+
+    expect(
+      parseWingetInstallerYaml(
+        [
+          "Installers:",
+          "- Architecture: x86",
+          "  InstallerUrl: https://download.advanced-ip-scanner.com/download/files/Advanced_IP_Scanner_2.5.4594.1.exe",
+          "  InstallerSha256: " + "C".repeat(64),
+        ].join("\n")
+      )
+    ).toEqual({
+      url: "https://download.advanced-ip-scanner.com/download/files/Advanced_IP_Scanner_2.5.4594.1.exe",
+      sha256: "c".repeat(64),
+      filename: "Advanced_IP_Scanner_2.5.4594.1.exe",
     });
   });
 });

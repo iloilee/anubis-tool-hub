@@ -60,7 +60,9 @@ function canManualSync(tool: AdminTool): boolean {
     tool.external_url.includes("steamstatic.com/client/installer/") ||
     tool.external_url.includes("www.sac.sk/download/utildiag/") ||
     tool.external_url.includes("storage.googleapis.com/antigravity-public/") ||
-    tool.external_url.includes("cdn01.foxitsoftware.com/")
+    tool.external_url.includes("cdn01.foxitsoftware.com/") ||
+    tool.external_url.includes("ftp.nluug.nl/pub/games/PC/guru3d/afterburner/") ||
+    tool.external_url.includes("download.advanced-ip-scanner.com/download/files/")
   );
 }
 
