@@ -20,6 +20,14 @@ interface GroupSpec {
 
 const TOOL_GROUPS: GroupSpec[] = [
   {
+    key: "group:rustdesk-official",
+    groupTitle: "RustDesk",
+    variants: [
+      { slug: "rustdesk-win", tabLabel: "RustDesk", subLabel: "Windows" },
+      { slug: "rustdesk-apk", tabLabel: "RustDesk", subLabel: "Android (APK)" },
+    ],
+  },
+  {
     key: "group:winbox",
     groupTitle: "MikroTik WinBox",
     variants: [

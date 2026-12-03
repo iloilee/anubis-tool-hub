@@ -626,6 +626,20 @@ describe("vendor auto-sync helpers", () => {
       "Web:firefox-web",
     ]);
 
+    const rdEntries = groupToolsForDisplay([
+      makePublicTool(10, "rustdesk", "RustDesk Self-Host", "1.5.3", true),
+      makePublicTool(44, "rustdesk-win", "RustDesk (Windows)", "1.5.3"),
+      makePublicTool(45, "rustdesk-apk", "RustDesk (Android APK)", "1.5.3"),
+    ]);
+    expect(rdEntries).toHaveLength(2);
+    expect(rdEntries[0].groupTitle).toBeUndefined();
+    expect(rdEntries[0].variants.map((v) => v.tool.slug)).toEqual(["rustdesk"]);
+    expect(rdEntries[1].groupTitle).toBe("RustDesk");
+    expect(rdEntries[1].variants.map((v) => `${v.subLabel}:${v.tool.slug}`)).toEqual([
+      "Windows:rustdesk-win",
+      "Android (APK):rustdesk-apk",
+    ]);
+
     expect(parseFirefoxVersion({ LATEST_FIREFOX_VERSION: "161.0.1" })).toBe("161.0.1");
     expect(parseFirefoxVersion({ LATEST_FIREFOX_VERSION: "bad" })).toBeNull();
 
