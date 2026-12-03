@@ -27,6 +27,7 @@ import {
 } from "../worker/lib/mikrotik";
 import {
   detectVendorKind,
+  estimateToolSyncSubrequests,
   formatLastModifiedDate,
   parseAnyDeskWindowsVersion,
   parseBitwardenRedirect,
@@ -51,7 +52,9 @@ import {
   parseWizTreeDownload,
   parseZaloRedirect,
   pickLatestSemverName,
+  selectCronSyncBatch,
 } from "../worker/lib/vendorSync";
+import type { ToolRow } from "../worker/types";
 import {
   buildRustDeskFilename,
   buildRustDeskInstallScript,
@@ -1289,5 +1292,86 @@ describe("security hardening helpers", () => {
       sha256: "c".repeat(64),
       filename: "Advanced_IP_Scanner_2.5.4594.1.exe",
     });
+  });
+
+  it("estimates subrequest costs and caps Cron sync batches under Cloudflare limits", () => {
+    const mkRow = (
+      id: number,
+      slug: string,
+      source_type: ToolRow["source_type"],
+      external_url: string | null = null
+    ): ToolRow => ({
+      id,
+      slug,
+      name: slug,
+      description: "",
+      category: "windows",
+      source_type,
+      github_repo: source_type === "github_release" ? `owner/${slug}` : null,
+      github_asset_pattern: ".exe",
+      r2_key: source_type === "r2" ? `uploads/sordum/${slug}.zip` : null,
+      external_url,
+      cached_download_url: null,
+      release_page_url: null,
+      version: "1.0",
+      filename: `${slug}.exe`,
+      file_size: 1024,
+      sha256: "",
+      downloads: 0,
+      is_active: 1,
+      is_internal: 0,
+      sort_order: id,
+      synced_at: null,
+      created_at: "2026-12-03T00:00:00Z",
+      updated_at: "2026-12-03T00:00:00Z",
+    });
+
+    expect(
+      estimateToolSyncSubrequests(mkRow(1, "bat", "github_release"))
+    ).toBe(1);
+    expect(
+      estimateToolSyncSubrequests(
+        mkRow(2, "hwinfo64", "external", "https://www.sac.sk/download/utildiag/hwi_860x.exe")
+      )
+    ).toBe(4);
+    expect(
+      estimateToolSyncSubrequests(
+        mkRow(3, "virtualbox", "external", "https://download.virtualbox.org/virtualbox/7.2.22/VirtualBox-7.2.22-175245-Win.exe")
+      )
+    ).toBe(3);
+    expect(
+      estimateToolSyncSubrequests(
+        mkRow(4, "vscode", "external", "https://code.visualstudio.com/sha/download?build=stable&os=win32-x64-user")
+      )
+    ).toBe(2);
+    expect(estimateToolSyncSubrequests(mkRow(5, "wub", "r2"))).toBe(0);
+    expect(
+      estimateToolSyncSubrequests(
+        mkRow(6, "speccy", "external", "https://download.ccleaner.com/spsetup133.exe")
+      )
+    ).toBe(0);
+
+    // 12 Winget tools (cost 4 each = 48) + 1 R2 tool (cost 0): budget 40 allows 10 Winget tools
+    const wingetList: ToolRow[] = [
+      mkRow(1, "wub", "r2"),
+      ...Array.from({ length: 12 }, (_, idx) =>
+        mkRow(
+          idx + 2,
+          `winget-${idx}`,
+          "external",
+          "https://www.sac.sk/download/utildiag/hwi_860x.exe"
+        )
+      ),
+    ];
+    const wingetBatch = selectCronSyncBatch(wingetList, 40, 20);
+    expect(wingetBatch).toHaveLength(10);
+    expect(wingetBatch.every((t) => t.source_type !== "r2")).toBe(true);
+
+    // 30 GitHub tools (cost 1 each): capped by maxTools = 20
+    const ghList = Array.from({ length: 30 }, (_, idx) =>
+      mkRow(idx + 1, `gh-${idx}`, "github_release")
+    );
+    const ghBatch = selectCronSyncBatch(ghList, 40, 20);
+    expect(ghBatch).toHaveLength(20);
   });
 });

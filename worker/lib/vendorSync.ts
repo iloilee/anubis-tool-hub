@@ -1239,3 +1239,61 @@ export async function ensureFreshVendorTool(
   }
   return syncVendorTool(db, tool, githubToken);
 }
+
+/**
+ * Estimates the worst-case number of outbound HTTP fetches required to sync a tool,
+ * keeping each Cloudflare Cron batch safely within the 50-subrequest free-tier limit.
+ */
+export function estimateToolSyncSubrequests(
+  tool: Pick<ToolRow, "source_type" | "external_url">
+): number {
+  if (tool.source_type === "github_release") {
+    return 1;
+  }
+  const kind = detectVendorKind(tool);
+  if (!kind) {
+    return 0;
+  }
+  if (kind.startsWith("winget-")) {
+    return 4;
+  }
+  if (kind === "mikrotik" || kind === "virtualbox") {
+    return 3;
+  }
+  if (
+    kind === "edge-msi" ||
+    kind === "coccoc" ||
+    kind === "occt" ||
+    kind === "steam" ||
+    kind.startsWith("techpowerup-")
+  ) {
+    return 1;
+  }
+  return 2;
+}
+
+export function selectCronSyncBatch(
+  tools: ToolRow[],
+  maxSubrequests = 40,
+  maxTools = 20
+): ToolRow[] {
+  const batch: ToolRow[] = [];
+  let usedSubrequests = 0;
+
+  for (const tool of tools) {
+    if (batch.length >= maxTools) {
+      break;
+    }
+    const cost = estimateToolSyncSubrequests(tool);
+    if (cost <= 0) {
+      continue;
+    }
+    if (usedSubrequests + cost > maxSubrequests) {
+      continue;
+    }
+    batch.push(tool);
+    usedSubrequests += cost;
+  }
+
+  return batch;
+}

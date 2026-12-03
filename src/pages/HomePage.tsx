@@ -24,6 +24,7 @@ export function HomePage({
   const [tools, setTools] = useState<PublicTool[]>([]);
   const [domain, setDomain] = useState<string>("tool.anubis.id.vn");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<"all" | ToolCategory>("all");
   const [toast, setToast] = useState<string | null>(null);
@@ -33,36 +34,50 @@ export function HomePage({
   const [pinSubmitting, setPinSubmitting] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
+  async function fetchToolsList(isActive = () => true) {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const res = await fetch("/api/tools");
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as {
+        domain?: string;
+        tools?: PublicTool[];
+      };
+      if (!isActive()) return;
+      if (data.domain) setDomain(data.domain);
+      const loadedTools = data.tools || [];
+      setTools(loadedTools);
+
+      const params = new URLSearchParams(window.location.search);
+      const unlockSlug = params.get("unlock")?.trim().toLowerCase();
+      if (unlockSlug) {
+        const matched = loadedTools.find(
+          (item) => item.slug === unlockSlug && item.requires_pin
+        );
+        if (matched) {
+          setPinTool(matched);
+          setPinValue("");
+          setPinError(null);
+        }
+        window.history.replaceState({}, "", "/");
+      }
+    } catch {
+      if (isActive()) {
+        const msg = "Không tải được danh sách tool từ máy chủ";
+        setLoadError(msg);
+        setToast(msg);
+      }
+    } finally {
+      if (isActive()) setLoading(false);
+    }
+  }
+
   useEffect(() => {
     let active = true;
-    fetch("/api/tools")
-      .then((res) => res.json())
-      .then((data: { domain?: string; tools?: PublicTool[] }) => {
-        if (!active) return;
-        if (data.domain) setDomain(data.domain);
-        const loadedTools = data.tools || [];
-        setTools(loadedTools);
-
-        const params = new URLSearchParams(window.location.search);
-        const unlockSlug = params.get("unlock")?.trim().toLowerCase();
-        if (unlockSlug) {
-          const matched = loadedTools.find(
-            (item) => item.slug === unlockSlug && item.requires_pin
-          );
-          if (matched) {
-            setPinTool(matched);
-            setPinValue("");
-            setPinError(null);
-          }
-          window.history.replaceState({}, "", "/");
-        }
-      })
-      .catch(() => {
-        if (active) setToast("Không tải được danh sách tool từ máy chủ");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    void fetchToolsList(() => active);
     return () => {
       active = false;
     };
@@ -321,6 +336,22 @@ export function HomePage({
                   className="h-36 animate-pulse rounded-xl border border-[var(--border)] bg-[var(--bg-surface)]"
                 />
               ))}
+            </div>
+          ) : loadError && tools.length === 0 ? (
+            <div className="rounded-xl border border-red-500/30 bg-[var(--bg-surface)] px-6 py-12 text-center">
+              <p className="text-sm font-semibold text-red-400">
+                {loadError}
+              </p>
+              <p className="mt-1 text-xs text-[var(--text-secondary)]">
+                Kết nối tới máy chủ tạm thời gián đoạn. Vui lòng thử tải lại danh sách.
+              </p>
+              <button
+                type="button"
+                onClick={() => void fetchToolsList()}
+                className="mt-4 rounded-lg bg-[var(--accent)] px-4 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
+              >
+                Thử lại
+              </button>
             </div>
           ) : filteredTools.length === 0 ? (
             <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] px-6 py-12 text-center">

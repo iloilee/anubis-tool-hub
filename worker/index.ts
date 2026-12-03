@@ -25,6 +25,7 @@ import {
 import {
   ensureFreshVendorTool,
   isVendorAutoSyncTool,
+  selectCronSyncBatch,
   syncVendorTool,
 } from "./lib/vendorSync";
 import {
@@ -222,13 +223,8 @@ app.get("/api/tools", async (c) => {
     "SELECT * FROM tools WHERE is_active = 1 ORDER BY sort_order ASC, id DESC"
   ).all<ToolRow>();
 
-  const refreshed = await Promise.all(
-    (results || []).map((row) =>
-      ensureFreshTool(c.env.DB, row, c.env.GITHUB_TOKEN)
-    )
-  );
-
-  const filtered = refreshed.filter((tool) => {
+  // Serve directly from D1 (~30ms, 0 outbound subrequests); Cron Trigger handles background auto-sync.
+  const filtered = (results || []).filter((tool) => {
     if (category && category !== "all" && tool.category !== category) {
       return false;
     }
@@ -913,11 +909,15 @@ async function handleDownload(
   }
 
   if (tool.source_type === "github_release") {
-    const fresh = await ensureFreshGithubTool(
-      c.env.DB,
-      tool,
-      c.env.GITHUB_TOKEN
-    );
+    let fresh = tool;
+    if (!tool.cached_download_url) {
+      fresh = await ensureFreshGithubTool(c.env.DB, tool, c.env.GITHUB_TOKEN);
+    } else {
+      safeWaitUntil(
+        c,
+        ensureFreshGithubTool(c.env.DB, tool, c.env.GITHUB_TOKEN)
+      );
+    }
     if (!fresh.cached_download_url) {
       return c.json({ error: "Không lấy được link tải từ GitHub Releases" }, 502);
     }
@@ -968,12 +968,11 @@ async function handleDownload(
   }
 
   if (tool.source_type === "external" && tool.external_url) {
-    const fresh = await ensureFreshTool(c.env.DB, tool, c.env.GITHUB_TOKEN);
-    const targetUrl = fresh.external_url || tool.external_url;
+    safeWaitUntil(c, ensureFreshVendorTool(c.env.DB, tool, c.env.GITHUB_TOKEN));
     if (protectedByPin) {
       c.header("Cache-Control", "no-store");
     }
-    return c.redirect(targetUrl, 302);
+    return c.redirect(tool.external_url, 302);
   }
 
   return c.json({ error: "Nguồn tải không hợp lệ" }, 500);
@@ -1049,7 +1048,11 @@ app.get("/ps/:slug", async (c) => {
       );
     }
 
-    tool = await ensureFreshTool(c.env.DB, tool, c.env.GITHUB_TOKEN);
+    if (tool.source_type === "github_release" && !tool.cached_download_url) {
+      tool = await ensureFreshTool(c.env.DB, tool, c.env.GITHUB_TOKEN);
+    } else {
+      safeWaitUntil(c, ensureFreshTool(c.env.DB, tool, c.env.GITHUB_TOKEN));
+    }
 
     if (
       tool.slug === RUSTDESK_SLUG &&
@@ -1125,7 +1128,11 @@ app.get("/ps/:slug", async (c) => {
     );
   }
 
-  tool = await ensureFreshTool(c.env.DB, tool, c.env.GITHUB_TOKEN);
+  if (tool.source_type === "github_release" && !tool.cached_download_url) {
+    tool = await ensureFreshTool(c.env.DB, tool, c.env.GITHUB_TOKEN);
+  } else {
+    safeWaitUntil(c, ensureFreshTool(c.env.DB, tool, c.env.GITHUB_TOKEN));
+  }
 
   const filename = sanitizeFilename(tool.filename || `${tool.slug}.exe`);
   const downloadUrl = `${origin}/d/${tool.slug}`;
@@ -1182,4 +1189,46 @@ app.get("*", async (c) => {
   return c.env.ASSETS.fetch(new Request(new URL("/index.html", url.origin)));
 });
 
-export default app;
+const CRON_SYNC_CONCURRENCY = 4;
+
+async function runScheduledSync(env: Env): Promise<void> {
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM tools
+     WHERE is_active = 1 AND source_type IN ('github_release', 'external')
+     ORDER BY CASE WHEN synced_at IS NULL THEN 0 ELSE 1 END, updated_at ASC
+     LIMIT 80`
+  ).all<ToolRow>();
+
+  const batch = selectCronSyncBatch(results || [], 40, 20);
+  for (let i = 0; i < batch.length; i += CRON_SYNC_CONCURRENCY) {
+    const slice = batch.slice(i, i + CRON_SYNC_CONCURRENCY);
+    await Promise.allSettled(
+      slice.map(async (row) => {
+        const updated =
+          row.source_type === "github_release"
+            ? await syncGithubRelease(env.DB, row, env.GITHUB_TOKEN)
+            : await syncVendorTool(env.DB, row, env.GITHUB_TOKEN);
+
+        // Rotate failed/skipped tools to the back of the queue so they cannot starve others.
+        if (updated.synced_at === row.synced_at) {
+          await env.DB.prepare(
+            "UPDATE tools SET updated_at = datetime('now') WHERE id = ?"
+          )
+            .bind(row.id)
+            .run();
+        }
+      })
+    );
+  }
+}
+
+export default {
+  fetch: app.fetch,
+  async scheduled(
+    _controller: ScheduledController,
+    env: Env,
+    ctx: ExecutionContext
+  ): Promise<void> {
+    ctx.waitUntil(runScheduledSync(env));
+  },
+};

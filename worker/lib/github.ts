@@ -1,6 +1,6 @@
 import type { ToolRow } from "../types";
 
-export const GITHUB_CACHE_TTL_MS = 15 * 60 * 1000;
+export const GITHUB_CACHE_TTL_MS = 3 * 60 * 60 * 1000;
 export const SYNC_FETCH_TIMEOUT_MS = 8_000;
 
 export function fetchWithTimeout(
