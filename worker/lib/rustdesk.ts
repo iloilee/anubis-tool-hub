@@ -35,7 +35,7 @@ export function buildRustDeskFilename(host: string, key: string): string {
 }
 
 export function escapePsSingleQuoted(value: string): string {
-  return value.replace(/'/g, "''");
+  return value.replace(/[\r\n\0]+/g, " ").replace(/'/g, "''");
 }
 
 /**
@@ -81,7 +81,7 @@ export function buildRustDeskInstallScript(
   return [
     "$ErrorActionPreference = 'Stop'",
     `$installer = Join-Path $env:TEMP '${safeFilename}'`,
-    `Write-Host "[ToolHub] Downloading RustDesk Self-Host (${safeVersion})..." -ForegroundColor Yellow`,
+    `Write-Host '[ToolHub] Downloading RustDesk Self-Host (${safeVersion})...' -ForegroundColor Yellow`,
     `Invoke-WebRequest -Uri '${safeUrl}' -OutFile $installer -UseBasicParsing`,
     "try {",
     '  Write-Host "[ToolHub] Installing RustDesk silently (UAC prompt may appear)..." -ForegroundColor Cyan',
@@ -92,4 +92,41 @@ export function buildRustDeskInstallScript(
     "  Remove-Item -Path $installer -Force -ErrorAction SilentlyContinue",
     "}",
   ].join("\n");
+}
+
+/**
+ * Generates a PowerShell script to download a tool (and verify SHA-256 if provided),
+ * safely single-quoting all untrusted metadata to prevent PowerShell expression injection.
+ */
+export function buildToolDownloadScript(opts: {
+  name: string;
+  version: string;
+  filename: string;
+  downloadUrl: string;
+  sha256?: string;
+}): string {
+  const safeName = escapePsSingleQuoted(opts.name);
+  const safeVersion = escapePsSingleQuoted(opts.version || "latest");
+  const safeFilename = escapePsSingleQuoted(opts.filename);
+  const safeUrl = escapePsSingleQuoted(opts.downloadUrl);
+  const rawSha = (opts.sha256 || "").trim().toLowerCase();
+  const validSha = /^[a-f0-9]{64}$/.test(rawSha) ? rawSha : "";
+
+  const lines = [
+    "$ErrorActionPreference = 'Stop'",
+    `$out = Join-Path (Get-Location) '${safeFilename}'`,
+    `Write-Host '[ToolHub] Downloading ${safeName} (${safeVersion})...' -ForegroundColor Yellow`,
+    `Invoke-WebRequest -Uri '${safeUrl}' -OutFile $out -UseBasicParsing`,
+  ];
+
+  if (validSha) {
+    lines.push(
+      "$actual = (Get-FileHash -Path $out -Algorithm SHA256).Hash.ToLower()",
+      `if ($actual -ne '${validSha}') { Remove-Item $out -Force; throw ('SHA256 mismatch! Expected ${validSha}, got ' + $actual) }`,
+      "Write-Host '[ToolHub] SHA256 verified OK.' -ForegroundColor Green"
+    );
+  }
+
+  lines.push("Write-Host ('[ToolHub] Saved to ' + $out) -ForegroundColor Green");
+  return lines.join("\n");
 }

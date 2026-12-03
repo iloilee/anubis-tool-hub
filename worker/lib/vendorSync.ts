@@ -52,10 +52,18 @@ const TECHPOWERUP_GPUZ_RE =
 const TECHPOWERUP_VMWARE_RE =
   /^https:\/\/www\.techpowerup\.com\/download\/vmware-workstation-pro\/?$/i;
 
+const FETCH_TIMEOUT_MS = 8_000;
 const FETCH_HEADERS = { "User-Agent": "anubis-tool-hub" };
 const BROWSER_HEADERS = {
   "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) anubis-tool-hub/1.0",
 };
+
+function timedFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  return fetch(url, {
+    ...init,
+    signal: init.signal ?? AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+}
 
 export function detectVendorKind(
   tool: Pick<ToolRow, "source_type" | "external_url">
@@ -327,8 +335,8 @@ export async function syncVendorTool(
   try {
     if (kind === "anydesk") {
       const [headRes, logRes] = await Promise.allSettled([
-        fetch(currentUrl, { method: "HEAD", headers: FETCH_HEADERS }),
-        fetch("https://download.anydesk.com/changelog.txt", {
+        timedFetch(currentUrl, { method: "HEAD", headers: FETCH_HEADERS }),
+        timedFetch("https://download.anydesk.com/changelog.txt", {
           headers: FETCH_HEADERS,
         }),
       ]);
@@ -351,7 +359,7 @@ export async function syncVendorTool(
     }
 
     if (kind === "ultraviewer") {
-      const pageRes = await fetch("https://www.ultraviewer.net/vi/download.html", {
+      const pageRes = await timedFetch("https://www.ultraviewer.net/vi/download.html", {
         headers: FETCH_HEADERS,
       });
       if (!pageRes.ok) {
@@ -363,7 +371,7 @@ export async function syncVendorTool(
         return tool;
       }
 
-      const headRes = await fetch(parsed.url, {
+      const headRes = await timedFetch(parsed.url, {
         method: "HEAD",
         redirect: "follow",
         headers: FETCH_HEADERS,
@@ -382,8 +390,8 @@ export async function syncVendorTool(
 
     if (kind === "chrome") {
       const [headRes, apiRes] = await Promise.allSettled([
-        fetch(currentUrl, { method: "HEAD", headers: FETCH_HEADERS }),
-        fetch(
+        timedFetch(currentUrl, { method: "HEAD", headers: FETCH_HEADERS }),
+        timedFetch(
           "https://versionhistory.googleapis.com/v1/chrome/platforms/win64/channels/stable/versions?pageSize=1",
           { headers: FETCH_HEADERS }
         ),
@@ -407,7 +415,7 @@ export async function syncVendorTool(
     }
 
     if (kind === "coccoc") {
-      const headRes = await fetch(currentUrl, {
+      const headRes = await timedFetch(currentUrl, {
         method: "HEAD",
         headers: FETCH_HEADERS,
       });
@@ -429,7 +437,7 @@ export async function syncVendorTool(
     }
 
     if (kind === "bitwarden") {
-      const redirRes = await fetch(currentUrl, {
+      const redirRes = await timedFetch(currentUrl, {
         method: "HEAD",
         redirect: "manual",
         headers: FETCH_HEADERS,
@@ -440,7 +448,7 @@ export async function syncVendorTool(
       }
 
       const targetLocation = redirRes.headers.get("Location")!;
-      const headRes = await fetch(targetLocation, {
+      const headRes = await timedFetch(targetLocation, {
         method: "HEAD",
         redirect: "follow",
         headers: FETCH_HEADERS,
@@ -458,7 +466,7 @@ export async function syncVendorTool(
     }
 
     if (kind === "winrar-en" || kind === "winrar-vn") {
-      const pageRes = await fetch("https://www.rarlab.com/download.htm", {
+      const pageRes = await timedFetch("https://www.rarlab.com/download.htm", {
         headers: FETCH_HEADERS,
       });
       if (!pageRes.ok) {
@@ -473,7 +481,7 @@ export async function syncVendorTool(
         return tool;
       }
 
-      const headRes = await fetch(parsed.url, {
+      const headRes = await timedFetch(parsed.url, {
         method: "HEAD",
         headers: FETCH_HEADERS,
       });
@@ -490,7 +498,7 @@ export async function syncVendorTool(
     }
 
     if (kind === "zalo") {
-      const redirRes = await fetch(currentUrl, {
+      const redirRes = await timedFetch(currentUrl, {
         method: "HEAD",
         redirect: "manual",
         headers: BROWSER_HEADERS,
@@ -501,7 +509,7 @@ export async function syncVendorTool(
         return tool;
       }
 
-      const headRes = await fetch(location, {
+      const headRes = await timedFetch(location, {
         method: "HEAD",
         redirect: "follow",
         headers: FETCH_HEADERS,
@@ -520,12 +528,12 @@ export async function syncVendorTool(
 
     if (kind === "firefox") {
       const [headRes, apiRes] = await Promise.allSettled([
-        fetch(currentUrl, {
+        timedFetch(currentUrl, {
           method: "HEAD",
           redirect: "follow",
           headers: FETCH_HEADERS,
         }),
-        fetch("https://product-details.mozilla.org/1.0/firefox_versions.json", {
+        timedFetch("https://product-details.mozilla.org/1.0/firefox_versions.json", {
           headers: FETCH_HEADERS,
         }),
       ]);
@@ -554,7 +562,7 @@ export async function syncVendorTool(
     }
 
     if (kind === "unikey") {
-      const pageRes = await fetch("https://www.unikey.org/download.html", {
+      const pageRes = await timedFetch("https://www.unikey.org/download.html", {
         headers: FETCH_HEADERS,
       });
       if (!pageRes.ok) {
@@ -566,7 +574,7 @@ export async function syncVendorTool(
         return tool;
       }
 
-      const headRes = await fetch(parsed.url, {
+      const headRes = await timedFetch(parsed.url, {
         method: "HEAD",
         headers: FETCH_HEADERS,
       });
@@ -583,7 +591,7 @@ export async function syncVendorTool(
     }
 
     if (kind === "cpuz") {
-      const pageRes = await fetch("https://www.cpuid.com/softwares/cpu-z.html", {
+      const pageRes = await timedFetch("https://www.cpuid.com/softwares/cpu-z.html", {
         headers: FETCH_HEADERS,
       });
       if (!pageRes.ok) {
@@ -595,7 +603,7 @@ export async function syncVendorTool(
         return tool;
       }
 
-      const headRes = await fetch(parsed.url, {
+      const headRes = await timedFetch(parsed.url, {
         method: "HEAD",
         headers: FETCH_HEADERS,
       });
@@ -612,7 +620,7 @@ export async function syncVendorTool(
     }
 
     if (kind === "sourceforge-latest") {
-      const redirRes = await fetch(currentUrl, {
+      const redirRes = await timedFetch(currentUrl, {
         method: "HEAD",
         redirect: "manual",
         headers: { "User-Agent": "curl/8.0" },
@@ -623,7 +631,7 @@ export async function syncVendorTool(
         return tool;
       }
 
-      const headRes = await fetch(location, {
+      const headRes = await timedFetch(location, {
         method: "HEAD",
         redirect: "follow",
         headers: { "User-Agent": "curl/8.0" },
@@ -642,8 +650,8 @@ export async function syncVendorTool(
 
     if (kind === "tailscale") {
       const [headRes, apiRes] = await Promise.allSettled([
-        fetch(currentUrl, { method: "HEAD", headers: FETCH_HEADERS }),
-        fetch("https://pkgs.tailscale.com/stable/?mode=json", {
+        timedFetch(currentUrl, { method: "HEAD", headers: FETCH_HEADERS }),
+        timedFetch("https://pkgs.tailscale.com/stable/?mode=json", {
           headers: FETCH_HEADERS,
         }),
       ]);
@@ -666,7 +674,7 @@ export async function syncVendorTool(
     }
 
     if (kind === "virtualbox") {
-      const verRes = await fetch(
+      const verRes = await timedFetch(
         "https://download.virtualbox.org/virtualbox/LATEST.TXT",
         { headers: FETCH_HEADERS }
       );
@@ -679,7 +687,7 @@ export async function syncVendorTool(
       }
 
       const dirUrl = `https://download.virtualbox.org/virtualbox/${ver}/`;
-      const dirRes = await fetch(dirUrl, { headers: FETCH_HEADERS });
+      const dirRes = await timedFetch(dirUrl, { headers: FETCH_HEADERS });
       if (!dirRes.ok) {
         return tool;
       }
@@ -690,7 +698,7 @@ export async function syncVendorTool(
       }
 
       const targetUrl = `${dirUrl}${exeName}`;
-      const headRes = await fetch(targetUrl, {
+      const headRes = await timedFetch(targetUrl, {
         method: "HEAD",
         headers: FETCH_HEADERS,
       });
@@ -707,7 +715,7 @@ export async function syncVendorTool(
     }
 
     // techpowerup-gpuz | techpowerup-vmware
-    const pageRes = await fetch(currentUrl, { headers: BROWSER_HEADERS });
+    const pageRes = await timedFetch(currentUrl, { headers: BROWSER_HEADERS });
     if (!pageRes.ok) {
       return tool;
     }

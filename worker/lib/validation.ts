@@ -43,6 +43,20 @@ export function isValidHttpUrl(value: string): boolean {
   }
 }
 
+export const r2UploadKeySchema = z
+  .string()
+  .regex(
+    /^uploads\/[0-9a-f-]{36}\/[A-Za-z0-9._-]+$/,
+    "R2 key không hợp lệ"
+  );
+
+export const r2StoredKeySchema = z
+  .string()
+  .regex(
+    /^uploads\/[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9._-]+$/,
+    "R2 key không hợp lệ"
+  );
+
 export const toolInputSchema = z
   .object({
     slug: slugSchema,
@@ -114,6 +128,12 @@ export const toolInputSchema = z
           path: ["r2_key"],
           message: "Vui lòng upload file lên R2 trước khi lưu",
         });
+      } else if (!r2StoredKeySchema.safeParse(data.r2_key).success) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["r2_key"],
+          message: "R2 key không hợp lệ",
+        });
       }
     }
 
@@ -148,13 +168,6 @@ export function sanitizeFilename(raw: string): string {
 
 export const MAX_MULTIPART_FILE_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB
 export const MAX_PART_BYTES = 25 * 1024 * 1024; // 25 MiB
-
-export const r2UploadKeySchema = z
-  .string()
-  .regex(
-    /^uploads\/[0-9a-f-]{36}\/[A-Za-z0-9._-]+$/,
-    "R2 key không hợp lệ"
-  );
 
 export const multipartInitSchema = z.object({
   filename: z.string().trim().min(1, "Thiếu tên file").max(180),

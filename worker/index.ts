@@ -8,7 +8,9 @@ import {
   createDownloadToken,
   createSessionToken,
   extractSessionToken,
+  formatLockoutRemaining,
   getClientIp,
+  isSameOriginRequest,
   recordFailedLogin,
   verifyDownloadToken,
   verifySessionToken,
@@ -23,7 +25,9 @@ import {
   RUSTDESK_SLUG,
   buildRustDeskFilename,
   buildRustDeskInstallScript,
+  buildToolDownloadScript,
   buildToolPinPromptScript,
+  escapePsSingleQuoted,
   getMasterInternalPin,
   isRustDeskConfigured,
   isToolProtected,
@@ -103,14 +107,23 @@ function serializePublicTool(tool: ToolRow, env: Env) {
 async function verifyInternalPin(
   c: Context<{ Bindings: Env }>,
   pin: string
-): Promise<{ ok: true } | { ok: false; status: 401 | 429; error: string }> {
+): Promise<
+  | { ok: true }
+  | {
+      ok: false;
+      status: 401 | 429;
+      error: string;
+      retryAfterSeconds?: number;
+    }
+> {
   const rateKey = `pin:internal:${getClientIp(c.req.raw)}`;
   const rate = await checkLoginRateLimit(c.env.DB, rateKey);
   if (!rate.allowed) {
     return {
       ok: false,
       status: 429,
-      error: "Quá nhiều lần nhập sai mã PIN. Vui lòng đợi 15 phút.",
+      retryAfterSeconds: rate.retryAfterSeconds,
+      error: `Quá nhiều lần nhập sai mã PIN. Vui lòng thử lại sau ${formatLockoutRemaining(rate.retryAfterSeconds)}.`,
     };
   }
 
@@ -122,11 +135,19 @@ async function verifyInternalPin(
     (await constantTimeEqual(pin, expectedPin));
 
   if (!match) {
-    await recordFailedLogin(c.env.DB, rateKey);
+    const after = await recordFailedLogin(c.env.DB, rateKey);
+    if (!after.allowed) {
+      return {
+        ok: false,
+        status: 429,
+        retryAfterSeconds: after.retryAfterSeconds,
+        error: `Quá nhiều lần nhập sai mã PIN. Tạm khóa ${formatLockoutRemaining(after.retryAfterSeconds)}.`,
+      };
+    }
     return {
       ok: false,
       status: 401,
-      error: "Mã PIN 6 số không đúng",
+      error: `Mã PIN 6 số không đúng (còn ${after.remainingAttempts} lần thử trước khi bị khóa).`,
     };
   }
 
@@ -134,16 +155,49 @@ async function verifyInternalPin(
   return { ok: true };
 }
 
-// Global security headers
+const CSP_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+// Global security headers (recreate Response so immutable asset/R2 headers are covered too)
 app.use("*", async (c, next) => {
   await next();
-  c.header("X-Content-Type-Options", "nosniff");
-  c.header("X-Frame-Options", "DENY");
-  c.header("Referrer-Policy", "strict-origin-when-cross-origin");
+  const headers = new Headers(c.res.headers);
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("X-Frame-Options", "DENY");
+  headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  headers.set(
+    "Permissions-Policy",
+    "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+  );
+  headers.set("Content-Security-Policy", CSP_POLICY);
+  if (new URL(c.req.url).protocol === "https:") {
+    headers.set(
+      "Strict-Transport-Security",
+      "max-age=31536000; includeSubDomains"
+    );
+  }
+  c.res = new Response(c.res.body, {
+    status: c.res.status,
+    statusText: c.res.statusText,
+    headers,
+  });
 });
 
-// Require admin session on /api/admin/*
+// Require admin session + same-origin check on /api/admin/*
 app.use("/api/admin/*", async (c, next) => {
+  if (!isSameOriginRequest(c.req.raw)) {
+    return c.json({ error: "Yêu cầu không hợp lệ (Origin mismatch)" }, 403);
+  }
   const token = extractSessionToken(c.req.header("Cookie"));
   const secret = c.env.SESSION_SECRET;
   const ok = await verifySessionToken(token, secret);
@@ -216,6 +270,9 @@ app.post("/api/tools/:slug/verify-pin", async (c) => {
   const result = await verifyInternalPin(c, parsed.data.pin);
   c.header("Cache-Control", "no-store");
   if (!result.ok) {
+    if (result.retryAfterSeconds) {
+      c.header("Retry-After", String(result.retryAfterSeconds));
+    }
     return c.json({ error: result.error }, result.status);
   }
 
@@ -235,12 +292,20 @@ app.get("/api/auth/me", async (c) => {
 });
 
 app.post("/api/auth/login", async (c) => {
-  const ip = getClientIp(c.req.raw);
-  const rate = await checkLoginRateLimit(c.env.DB, ip);
+  const rateKey = `login:admin:${getClientIp(c.req.raw)}`;
+  const rate = await checkLoginRateLimit(c.env.DB, rateKey);
   if (!rate.allowed) {
     return c.json(
-      { error: "Quá nhiều lần thử sai. Vui lòng đợi 15 phút." },
-      429
+      {
+        error: `Quá nhiều lần thử sai. Vui lòng thử lại sau ${formatLockoutRemaining(rate.retryAfterSeconds)}.`,
+      },
+      {
+        status: 429,
+        headers: {
+          "Cache-Control": "no-store",
+          "Retry-After": String(rate.retryAfterSeconds),
+        },
+      }
     );
   }
 
@@ -264,11 +329,30 @@ app.post("/api/auth/login", async (c) => {
 
   const match = await constantTimeEqual(parsedBody.password, adminPassword);
   if (!match) {
-    await recordFailedLogin(c.env.DB, ip);
-    return c.json({ error: "Sai mật khẩu Admin" }, 401);
+    const after = await recordFailedLogin(c.env.DB, rateKey);
+    if (!after.allowed) {
+      return c.json(
+        {
+          error: `Quá nhiều lần thử sai. Tạm khóa ${formatLockoutRemaining(after.retryAfterSeconds)}.`,
+        },
+        {
+          status: 429,
+          headers: {
+            "Cache-Control": "no-store",
+            "Retry-After": String(after.retryAfterSeconds),
+          },
+        }
+      );
+    }
+    return c.json(
+      {
+        error: `Sai mật khẩu Admin (còn ${after.remainingAttempts} lần thử trước khi bị khóa).`,
+      },
+      { status: 401, headers: { "Cache-Control": "no-store" } }
+    );
   }
 
-  await clearLoginAttempts(c.env.DB, ip);
+  await clearLoginAttempts(c.env.DB, rateKey);
   const token = await createSessionToken(sessionSecret);
   const isHttps = new URL(c.req.url).protocol === "https:";
   c.header("Set-Cookie", buildSessionCookie(token, isHttps));
@@ -276,6 +360,9 @@ app.post("/api/auth/login", async (c) => {
 });
 
 app.post("/api/auth/logout", (c) => {
+  if (!isSameOriginRequest(c.req.raw)) {
+    return c.json({ error: "Yêu cầu không hợp lệ (Origin mismatch)" }, 403);
+  }
   const isHttps = new URL(c.req.url).protocol === "https:";
   c.header("Set-Cookie", buildSessionCookie("", isHttps, true));
   return c.json({ authenticated: false });
@@ -656,11 +743,15 @@ app.post("/api/admin/upload/multipart/complete", async (c) => {
 
   try {
     const multipart = c.env.FILES.resumeMultipartUpload(r2_key, upload_id);
-    await multipart.complete(sortedParts);
+    const completed = await multipart.complete(sortedParts);
+    const actualSize =
+      typeof completed?.size === "number" && completed.size > 0
+        ? completed.size
+        : file_size;
     return c.json({
       r2_key,
       filename: sanitizeFilename(filename),
-      file_size,
+      file_size: actualSize,
       sha256,
     });
   } catch {
@@ -723,7 +814,6 @@ async function handleDownload(
     if (!tokenOk) {
       const providedPin = (
         c.req.header("X-Tool-Pin") ||
-        c.req.query("pin") ||
         formPin ||
         ""
       ).trim();
@@ -747,9 +837,13 @@ async function handleDownload(
         if (isBrowserHtml) {
           return c.redirect(`/?unlock=${encodeURIComponent(tool.slug)}`, 302);
         }
+        const headers: Record<string, string> = { "Cache-Control": "no-store" };
+        if (pinResult.retryAfterSeconds) {
+          headers["Retry-After"] = String(pinResult.retryAfterSeconds);
+        }
         return c.json(
           { error: pinResult.error },
-          { status: pinResult.status, headers: { "Cache-Control": "no-store" } }
+          { status: pinResult.status, headers }
         );
       }
     }
@@ -860,7 +954,15 @@ app.post("/d/:slug", async (c) => {
 });
 
 app.get("/ps/:slug", async (c) => {
-  const slug = c.req.param("slug").trim().toLowerCase();
+  const slugParsed = slugSchema.safeParse(c.req.param("slug"));
+  if (!slugParsed.success) {
+    return c.text("Write-Error 'Invalid tool slug.'", 400, {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-store",
+    });
+  }
+  const slug = slugParsed.data;
+
   let tool = await c.env.DB.prepare(
     "SELECT * FROM tools WHERE slug = ? AND is_active = 1"
   )
@@ -868,17 +970,20 @@ app.get("/ps/:slug", async (c) => {
     .first<ToolRow>();
 
   if (!tool) {
-    return c.text(`Write-Error "Tool '${slug}' not found."`, 404);
+    return c.text(
+      `Write-Error 'Tool ${escapePsSingleQuoted(slug)} not found.'`,
+      404,
+      {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+      }
+    );
   }
 
   const origin = new URL(c.req.url).origin;
 
   if (isToolProtected(tool, c.env)) {
-    const providedPin = (
-      c.req.header("X-Tool-Pin") ||
-      c.req.query("pin") ||
-      ""
-    ).trim();
+    const providedPin = (c.req.header("X-Tool-Pin") || "").trim();
 
     if (!providedPin) {
       return c.text(buildToolPinPromptScript(origin, tool.slug, tool.name), 200, {
@@ -889,10 +994,18 @@ app.get("/ps/:slug", async (c) => {
 
     const pinResult = await verifyInternalPin(c, providedPin);
     if (!pinResult.ok) {
-      return c.text(`Write-Error "${pinResult.error}"`, pinResult.status, {
+      const headers: Record<string, string> = {
         "Content-Type": "text/plain; charset=utf-8",
         "Cache-Control": "no-store",
-      });
+      };
+      if (pinResult.retryAfterSeconds) {
+        headers["Retry-After"] = String(pinResult.retryAfterSeconds);
+      }
+      return c.text(
+        `Write-Error '${escapePsSingleQuoted(pinResult.error)}'`,
+        pinResult.status,
+        headers
+      );
     }
 
     tool = await ensureFreshTool(c.env.DB, tool, c.env.GITHUB_TOKEN);
@@ -904,7 +1017,7 @@ app.get("/ps/:slug", async (c) => {
     ) {
       if (!tool.cached_download_url) {
         return c.text(
-          `Write-Error "Khong lay duoc link tai '${tool.slug}' tu GitHub Releases."`,
+          `Write-Error 'Khong lay duoc link tai ${escapePsSingleQuoted(tool.slug)} tu GitHub Releases.'`,
           502,
           {
             "Content-Type": "text/plain; charset=utf-8",
@@ -940,7 +1053,7 @@ app.get("/ps/:slug", async (c) => {
     }
 
     if (!c.env.SESSION_SECRET) {
-      return c.text('Write-Error "Server missing SESSION_SECRET."', 500, {
+      return c.text("Write-Error 'Server missing SESSION_SECRET.'", 500, {
         "Content-Type": "text/plain; charset=utf-8",
         "Cache-Control": "no-store",
       });
@@ -950,27 +1063,20 @@ app.get("/ps/:slug", async (c) => {
     const filename = sanitizeFilename(tool.filename || `${tool.slug}.exe`);
     const downloadUrl = `${origin}/d/${tool.slug}?t=${encodeURIComponent(dlToken)}`;
 
-    const lines = [
-      `$ErrorActionPreference = 'Stop'`,
-      `$out = Join-Path (Get-Location) '${filename}'`,
-      `Write-Host "[ToolHub] Downloading ${tool.name} (${tool.version || 'latest'})..." -ForegroundColor Yellow`,
-      `Invoke-WebRequest -Uri '${downloadUrl}' -OutFile $out -UseBasicParsing`,
-    ];
-
-    if (tool.sha256) {
-      lines.push(
-        `$actual = (Get-FileHash -Path $out -Algorithm SHA256).Hash.ToLower()`,
-        `if ($actual -ne '${tool.sha256}') { Remove-Item $out -Force; throw "SHA256 mismatch! Expected ${tool.sha256}, got $actual" }`,
-        `Write-Host "[ToolHub] SHA256 verified OK." -ForegroundColor Green`
-      );
-    }
-
-    lines.push(`Write-Host "[ToolHub] Saved to $out" -ForegroundColor Green`);
-
-    return c.text(lines.join("\n"), 200, {
-      "Content-Type": "text/plain; charset=utf-8",
-      "Cache-Control": "no-store",
-    });
+    return c.text(
+      buildToolDownloadScript({
+        name: tool.name,
+        version: tool.version || "latest",
+        filename,
+        downloadUrl,
+        sha256: tool.sha256,
+      }),
+      200,
+      {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+      }
+    );
   }
 
   tool = await ensureFreshTool(c.env.DB, tool, c.env.GITHUB_TOKEN);
@@ -978,27 +1084,20 @@ app.get("/ps/:slug", async (c) => {
   const filename = sanitizeFilename(tool.filename || `${tool.slug}.exe`);
   const downloadUrl = `${origin}/d/${tool.slug}`;
 
-  const lines = [
-    `$ErrorActionPreference = 'Stop'`,
-    `$out = Join-Path (Get-Location) '${filename}'`,
-    `Write-Host "[ToolHub] Downloading ${tool.name} (${tool.version || 'latest'})..." -ForegroundColor Yellow`,
-    `Invoke-WebRequest -Uri '${downloadUrl}' -OutFile $out -UseBasicParsing`,
-  ];
-
-  if (tool.sha256) {
-    lines.push(
-      `$actual = (Get-FileHash -Path $out -Algorithm SHA256).Hash.ToLower()`,
-      `if ($actual -ne '${tool.sha256}') { Remove-Item $out -Force; throw "SHA256 mismatch! Expected ${tool.sha256}, got $actual" }`,
-      `Write-Host "[ToolHub] SHA256 verified OK." -ForegroundColor Green`
-    );
-  }
-
-  lines.push(`Write-Host "[ToolHub] Saved to $out" -ForegroundColor Green`);
-
-  return c.text(lines.join("\n"), 200, {
-    "Content-Type": "text/plain; charset=utf-8",
-    "Cache-Control": "no-store",
-  });
+  return c.text(
+    buildToolDownloadScript({
+      name: tool.name,
+      version: tool.version || "latest",
+      filename,
+      downloadUrl,
+      sha256: tool.sha256,
+    }),
+    200,
+    {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-store",
+    }
+  );
 });
 
 // ================= SHORT-LINK & STATIC ASSETS FALLBACK =================

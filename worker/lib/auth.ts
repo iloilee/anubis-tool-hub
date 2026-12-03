@@ -1,8 +1,27 @@
 const SESSION_COOKIE_NAME = "anubis_session";
 const SESSION_TTL_SECONDS = 24 * 60 * 60;
 const DOWNLOAD_TOKEN_TTL_SECONDS = 120;
-const RATE_LIMIT_WINDOW_SECONDS = 15 * 60;
-const RATE_LIMIT_MAX_ATTEMPTS = 8;
+export const RATE_LIMIT_MAX_ATTEMPTS = 5;
+export const LOCKOUT_DURATIONS_SECONDS = [
+  15 * 60,
+  2 * 60 * 60,
+  24 * 60 * 60,
+] as const;
+export const RATE_LIMIT_STATE_TTL_SECONDS = 48 * 60 * 60;
+
+export interface RateLimitState {
+  failCount: number;
+  strikeLevel: number;
+  lockedUntil: number;
+  updatedAt: number;
+}
+
+export interface RateLimitCheckResult {
+  allowed: boolean;
+  remainingAttempts: number;
+  retryAfterSeconds: number;
+  strikeLevel: number;
+}
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -198,7 +217,7 @@ export function buildSessionCookie(
     `${SESSION_COOKIE_NAME}=${clear ? "" : encodeURIComponent(token)}`,
     "Path=/",
     "HttpOnly",
-    "SameSite=Lax",
+    "SameSite=Strict",
     clear ? "Max-Age=0" : `Max-Age=${SESSION_TTL_SECONDS}`,
   ];
   if (isHttps) {
@@ -207,46 +226,276 @@ export function buildSessionCookie(
   return parts.join("; ");
 }
 
+function expandIpv6(address: string): string[] | null {
+  const withoutZone = address.split("%")[0].trim().toLowerCase();
+  if (!withoutZone) return null;
+
+  const halves = withoutZone.split("::");
+  if (halves.length > 2) return null;
+
+  const left = halves[0] ? halves[0].split(":").filter(Boolean) : [];
+  const right =
+    halves.length === 2 && halves[1] ? halves[1].split(":").filter(Boolean) : [];
+
+  if (halves.length === 1 && left.length !== 8) return null;
+
+  const missing = 8 - (left.length + right.length);
+  if (halves.length === 2 && missing < 0) return null;
+
+  const combined =
+    halves.length === 2
+      ? [...left, ...Array<string>(missing).fill("0"), ...right]
+      : left;
+
+  if (combined.length !== 8) return null;
+  for (const part of combined) {
+    if (!/^[0-9a-f]{1,4}$/i.test(part)) return null;
+  }
+
+  return combined.map((part) => part.padStart(4, "0").toLowerCase());
+}
+
+/**
+ * Normalize client IP addresses; collapses IPv6 addresses to their /64 prefix
+ * so clients rotating interface identifiers cannot bypass rate limits.
+ */
+export function normalizeClientIp(rawIp: string): string {
+  const trimmed = rawIp.trim();
+  if (!trimmed) return "127.0.0.1";
+
+  const ipv4Mapped = trimmed.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+  if (ipv4Mapped) {
+    return ipv4Mapped[1];
+  }
+
+  if (!trimmed.includes(":")) {
+    return trimmed;
+  }
+
+  const groups = expandIpv6(trimmed);
+  if (!groups) {
+    return trimmed.toLowerCase();
+  }
+  return `${groups[0]}:${groups[1]}:${groups[2]}:${groups[3]}::/64`;
+}
+
 export function getClientIp(request: Request): string {
-  return (
+  const raw =
     request.headers.get("CF-Connecting-IP") ||
     request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
-    "127.0.0.1"
-  );
+    "127.0.0.1";
+  return normalizeClientIp(raw);
+}
+
+export function isSameOriginRequest(request: Request): boolean {
+  const method = request.method.toUpperCase();
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
+    return true;
+  }
+
+  const fetchSite = request.headers.get("Sec-Fetch-Site")?.trim().toLowerCase();
+  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") {
+    return false;
+  }
+
+  const expectedOrigin = new URL(request.url).origin;
+  const originHeader = request.headers.get("Origin");
+  if (originHeader) {
+    return originHeader === expectedOrigin;
+  }
+
+  const refererHeader = request.headers.get("Referer");
+  if (refererHeader) {
+    try {
+      return new URL(refererHeader).origin === expectedOrigin;
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
+
+export function computeNextRateLimitState(
+  current: RateLimitState | null,
+  nowSec: number
+): RateLimitState {
+  if (current && current.lockedUntil > nowSec) {
+    return current;
+  }
+
+  if (!current || nowSec - current.updatedAt > RATE_LIMIT_STATE_TTL_SECONDS) {
+    return {
+      failCount: 1,
+      strikeLevel: 0,
+      lockedUntil: 0,
+      updatedAt: nowSec,
+    };
+  }
+
+  const nextFails = current.failCount + 1;
+  if (nextFails >= RATE_LIMIT_MAX_ATTEMPTS) {
+    const duration =
+      LOCKOUT_DURATIONS_SECONDS[
+        Math.min(current.strikeLevel, LOCKOUT_DURATIONS_SECONDS.length - 1)
+      ];
+    return {
+      failCount: 0,
+      strikeLevel: Math.min(
+        current.strikeLevel + 1,
+        LOCKOUT_DURATIONS_SECONDS.length
+      ),
+      lockedUntil: nowSec + duration,
+      updatedAt: nowSec,
+    };
+  }
+
+  return {
+    failCount: nextFails,
+    strikeLevel: current.strikeLevel,
+    lockedUntil: 0,
+    updatedAt: nowSec,
+  };
+}
+
+export function formatLockoutRemaining(seconds: number): string {
+  if (seconds >= 3600) {
+    const h = Math.floor(seconds / 3600);
+    const m = Math.ceil((seconds % 3600) / 60);
+    if (m === 60) return `${h + 1} giờ`;
+    if (m > 0) return `${h} giờ ${m} phút`;
+    return `${h} giờ`;
+  }
+  if (seconds >= 60) {
+    return `${Math.ceil(seconds / 60)} phút`;
+  }
+  return `${Math.max(1, seconds)} giây`;
 }
 
 export async function checkLoginRateLimit(
   db: D1Database,
-  ip: string
-): Promise<{ allowed: boolean; remaining: number }> {
-  const cutoff = Math.floor(Date.now() / 1000) - RATE_LIMIT_WINDOW_SECONDS;
-  await db
-    .prepare("DELETE FROM login_attempts WHERE attempted_at < ?")
-    .bind(cutoff)
-    .run();
-
+  rateKey: string,
+  nowSec = Math.floor(Date.now() / 1000)
+): Promise<RateLimitCheckResult> {
   const row = await db
     .prepare(
-      "SELECT COUNT(*) AS cnt FROM login_attempts WHERE ip = ? AND attempted_at >= ?"
+      "SELECT fail_count, strike_level, locked_until, updated_at FROM rate_limits WHERE rate_key = ?"
     )
-    .bind(ip, cutoff)
-    .first<{ cnt: number }>();
+    .bind(rateKey)
+    .first<{
+      fail_count: number;
+      strike_level: number;
+      locked_until: number;
+      updated_at: number;
+    }>();
 
-  const attempts = Number(row?.cnt ?? 0);
+  if (!row) {
+    return {
+      allowed: true,
+      remainingAttempts: RATE_LIMIT_MAX_ATTEMPTS,
+      retryAfterSeconds: 0,
+      strikeLevel: 0,
+    };
+  }
+
+  if (row.locked_until > nowSec) {
+    return {
+      allowed: false,
+      remainingAttempts: 0,
+      retryAfterSeconds: row.locked_until - nowSec,
+      strikeLevel: Number(row.strike_level ?? 0),
+    };
+  }
+
+  if (nowSec - Number(row.updated_at ?? 0) > RATE_LIMIT_STATE_TTL_SECONDS) {
+    return {
+      allowed: true,
+      remainingAttempts: RATE_LIMIT_MAX_ATTEMPTS,
+      retryAfterSeconds: 0,
+      strikeLevel: 0,
+    };
+  }
+
+  const failCount = Number(row.fail_count ?? 0);
   return {
-    allowed: attempts < RATE_LIMIT_MAX_ATTEMPTS,
-    remaining: Math.max(0, RATE_LIMIT_MAX_ATTEMPTS - attempts),
+    allowed: true,
+    remainingAttempts: Math.max(0, RATE_LIMIT_MAX_ATTEMPTS - failCount),
+    retryAfterSeconds: 0,
+    strikeLevel: Number(row.strike_level ?? 0),
   };
 }
 
-export async function recordFailedLogin(db: D1Database, ip: string): Promise<void> {
-  const now = Math.floor(Date.now() / 1000);
+export async function recordFailedLogin(
+  db: D1Database,
+  rateKey: string,
+  nowSec = Math.floor(Date.now() / 1000)
+): Promise<RateLimitCheckResult> {
+  const row = await db
+    .prepare(
+      `INSERT INTO rate_limits (rate_key, fail_count, strike_level, locked_until, updated_at)
+       VALUES (?, 1, 0, 0, ?)
+       ON CONFLICT(rate_key) DO UPDATE SET
+         fail_count = CASE
+           WHEN rate_limits.locked_until > excluded.updated_at THEN rate_limits.fail_count
+           WHEN excluded.updated_at - rate_limits.updated_at > ${RATE_LIMIT_STATE_TTL_SECONDS} THEN 1
+           WHEN rate_limits.fail_count + 1 >= ${RATE_LIMIT_MAX_ATTEMPTS} THEN 0
+           ELSE rate_limits.fail_count + 1
+         END,
+         strike_level = CASE
+           WHEN rate_limits.locked_until > excluded.updated_at THEN rate_limits.strike_level
+           WHEN excluded.updated_at - rate_limits.updated_at > ${RATE_LIMIT_STATE_TTL_SECONDS} THEN 0
+           WHEN rate_limits.fail_count + 1 >= ${RATE_LIMIT_MAX_ATTEMPTS} THEN MIN(rate_limits.strike_level + 1, ${LOCKOUT_DURATIONS_SECONDS.length})
+           ELSE rate_limits.strike_level
+         END,
+         locked_until = CASE
+           WHEN rate_limits.locked_until > excluded.updated_at THEN rate_limits.locked_until
+           WHEN excluded.updated_at - rate_limits.updated_at > ${RATE_LIMIT_STATE_TTL_SECONDS} THEN 0
+           WHEN rate_limits.fail_count + 1 >= ${RATE_LIMIT_MAX_ATTEMPTS} THEN excluded.updated_at + (
+             CASE
+               WHEN rate_limits.strike_level = 0 THEN ${LOCKOUT_DURATIONS_SECONDS[0]}
+               WHEN rate_limits.strike_level = 1 THEN ${LOCKOUT_DURATIONS_SECONDS[1]}
+               ELSE ${LOCKOUT_DURATIONS_SECONDS[2]}
+             END
+           )
+           ELSE 0
+         END,
+         updated_at = CASE
+           WHEN rate_limits.locked_until > excluded.updated_at THEN rate_limits.updated_at
+           ELSE excluded.updated_at
+         END
+       RETURNING fail_count, strike_level, locked_until, updated_at`
+    )
+    .bind(rateKey, nowSec)
+    .first<{
+      fail_count: number;
+      strike_level: number;
+      locked_until: number;
+      updated_at: number;
+    }>();
+
   await db
-    .prepare("INSERT INTO login_attempts (ip, attempted_at) VALUES (?, ?)")
-    .bind(ip, now)
+    .prepare("DELETE FROM rate_limits WHERE locked_until <= ? AND updated_at < ?")
+    .bind(nowSec, nowSec - RATE_LIMIT_STATE_TTL_SECONDS)
     .run();
+
+  const failCount = Number(row?.fail_count ?? 1);
+  const strikeLevel = Number(row?.strike_level ?? 0);
+  const lockedUntil = Number(row?.locked_until ?? 0);
+  const isLocked = lockedUntil > nowSec;
+
+  return {
+    allowed: !isLocked,
+    remainingAttempts: isLocked
+      ? 0
+      : Math.max(0, RATE_LIMIT_MAX_ATTEMPTS - failCount),
+    retryAfterSeconds: isLocked ? lockedUntil - nowSec : 0,
+    strikeLevel,
+  };
 }
 
-export async function clearLoginAttempts(db: D1Database, ip: string): Promise<void> {
-  await db.prepare("DELETE FROM login_attempts WHERE ip = ?").bind(ip).run();
+export async function clearLoginAttempts(
+  db: D1Database,
+  rateKey: string
+): Promise<void> {
+  await db.prepare("DELETE FROM rate_limits WHERE rate_key = ?").bind(rateKey).run();
 }

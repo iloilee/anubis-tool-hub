@@ -56,7 +56,10 @@ export async function syncMikroTikWinBox(
   try {
     const versionRes = await fetch(
       `https://download.mikrotik.com/routeros/winbox/LATEST.${track.major}`,
-      { headers: { "User-Agent": "anubis-tool-hub" } }
+      {
+        headers: { "User-Agent": "anubis-tool-hub" },
+        signal: AbortSignal.timeout(8_000),
+      }
     );
     if (!versionRes.ok) {
       return tool;
@@ -72,9 +75,11 @@ export async function syncMikroTikWinBox(
       fetch(downloadUrl, {
         method: "HEAD",
         headers: { "User-Agent": "anubis-tool-hub" },
+        signal: AbortSignal.timeout(8_000),
       }),
       fetch(`${downloadUrl}.sha256`, {
         headers: { "User-Agent": "anubis-tool-hub" },
+        signal: AbortSignal.timeout(8_000),
       }),
     ]);
 

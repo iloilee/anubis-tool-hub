@@ -16,7 +16,7 @@ Kho tải nhanh công cụ kỹ thuật, tiện ích Windows, trình duyệt và
 - **R2 CDN & Multipart Upload**: upload trực tiếp file lớn (tối đa 2 GB) trong `/admin` với thanh tiến độ `%` và tự tính SHA-256 trên trình duyệt.
 - **Bảo vệ Tool nội bộ bằng mã PIN 6 số tổng (`INTERNAL_PIN`)**:
   - Cờ `is_internal` quản lý trực tiếp trong `/admin`.
-  - Xác thực constant-time + giới hạn thử sai theo IP (8 lần / 15 phút) + token tải xuống ký HMAC có hạn 120 giây.
+  - Xác thực constant-time + khóa lũy tiến theo IP/IPv6 `/64` (sai 5 lần → khóa 15p → 2h → 24h) + token tải xuống ký HMAC có hạn 120 giây.
   - Hỗ trợ stream bộ cài **RustDesk Self-Host** chính chủ tự gắn cấu hình `host + key` từ Worker Secrets và cài đặt im lặng qua PowerShell (`--silent-install`).
 - **Giao diện Cobalt Ops (Sáng / Tối)**: lọc nhanh theo danh mục (`Network`, `Remote`, `Cyber Cafe`, `Hardware & Test`, `Windows`, `Browsers`, `Scripts & Dev`), tìm kiếm tức thì (`/`) và gộp thẻ chuyển tab gọn nhẹ.
 

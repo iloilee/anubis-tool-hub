@@ -1,6 +1,21 @@
 import type { ToolRow } from "../types";
 
 export const GITHUB_CACHE_TTL_MS = 15 * 60 * 1000;
+export const SYNC_FETCH_TIMEOUT_MS = 8_000;
+
+export function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = SYNC_FETCH_TIMEOUT_MS
+): Promise<Response> {
+  if (init.signal) {
+    return fetch(url, init);
+  }
+  return fetch(url, {
+    ...init,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+}
 
 export interface GithubReleaseAsset {
   name: string;
@@ -54,7 +69,7 @@ export async function syncGithubRelease(
   }
 
   try {
-    const response = await fetch(
+    const response = await fetchWithTimeout(
       `https://api.github.com/repos/${tool.github_repo}/releases/latest`,
       { headers }
     );

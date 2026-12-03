@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { StreamingSha256 } from "../src/lib/sha256";
 import {
+  buildSessionCookie,
+  computeNextRateLimitState,
   constantTimeEqual,
   createDownloadToken,
   createSessionToken,
+  formatLockoutRemaining,
+  isSameOriginRequest,
+  normalizeClientIp,
   verifyDownloadToken,
   verifySessionToken,
+  type RateLimitState,
 } from "../worker/lib/auth";
 import { pickReleaseAsset } from "../worker/lib/github";
 import { groupToolsForDisplay } from "../src/lib/toolGroups";
@@ -37,11 +43,13 @@ import {
   buildRustDeskFilename,
   buildRustDeskInstallScript,
   buildRustDeskPinPromptScript,
+  buildToolDownloadScript,
   getMasterInternalPin,
   isToolProtected,
 } from "../worker/lib/rustdesk";
 import {
   multipartCompleteSchema,
+  r2StoredKeySchema,
   r2UploadKeySchema,
   sanitizeFilename,
   slugSchema,
@@ -736,5 +744,174 @@ describe("vendor auto-sync helpers", () => {
       "2026-05-22"
     );
     expect(formatLastModifiedDate(null)).toBeNull();
+  });
+});
+
+describe("security hardening helpers", () => {
+  it("escalates lockouts progressively: 5 fails -> 15m -> 2h -> 24h", () => {
+    let t = 1_700_000_000;
+    let state: RateLimitState | null = null;
+
+    // 4 fails: unlocked
+    for (let i = 0; i < 4; i++) {
+      state = computeNextRateLimitState(state, t + i);
+      expect(state.lockedUntil).toBe(0);
+      expect(state.failCount).toBe(i + 1);
+    }
+
+    // 5th fail: locked 15 minutes (900s), strikeLevel 1
+    state = computeNextRateLimitState(state, t + 10);
+    expect(state.strikeLevel).toBe(1);
+    expect(state.failCount).toBe(0);
+    expect(state.lockedUntil).toBe(t + 10 + 15 * 60);
+
+    // Attempts during active lock do not advance or overwrite lock
+    const lockedDuring15m = computeNextRateLimitState(state, t + 100);
+    expect(lockedDuring15m).toEqual(state);
+
+    // After 15m expires + 5 more fails: locked 2 hours (7200s), strikeLevel 2
+    t = state.lockedUntil + 1;
+    for (let i = 0; i < 4; i++) {
+      state = computeNextRateLimitState(state, t + i);
+      expect(state.lockedUntil).toBe(0);
+    }
+    state = computeNextRateLimitState(state, t + 5);
+    expect(state.strikeLevel).toBe(2);
+    expect(state.failCount).toBe(0);
+    expect(state.lockedUntil).toBe(t + 5 + 2 * 60 * 60);
+
+    // After 2h expires + 5 more fails: locked 24 hours (86400s), strikeLevel 3
+    t = state.lockedUntil + 1;
+    for (let i = 0; i < 4; i++) {
+      state = computeNextRateLimitState(state, t + i);
+      expect(state.lockedUntil).toBe(0);
+    }
+    state = computeNextRateLimitState(state, t + 5);
+    expect(state.strikeLevel).toBe(3);
+    expect(state.lockedUntil).toBe(t + 5 + 24 * 60 * 60);
+
+    // After 24h expires + 5 more fails within TTL: stays capped at 24h
+    t = state.lockedUntil + 1;
+    for (let i = 0; i < 4; i++) {
+      state = computeNextRateLimitState(state, t + i);
+    }
+    state = computeNextRateLimitState(state, t + 5);
+    expect(state.strikeLevel).toBe(3);
+    expect(state.lockedUntil).toBe(t + 5 + 24 * 60 * 60);
+
+    // After 48h+ idle: strike history resets to 0
+    const resetState = computeNextRateLimitState(state, t + 5 + 48 * 60 * 60 + 1);
+    expect(resetState.strikeLevel).toBe(0);
+    expect(resetState.failCount).toBe(1);
+    expect(resetState.lockedUntil).toBe(0);
+
+    expect(formatLockoutRemaining(900)).toBe("15 phút");
+    expect(formatLockoutRemaining(7200)).toBe("2 giờ");
+    expect(formatLockoutRemaining(86400)).toBe("24 giờ");
+    expect(formatLockoutRemaining(3661)).toBe("1 giờ 2 phút");
+  });
+
+  it("normalizes IPv4, IPv4-mapped IPv6, and collapses IPv6 to /64 prefixes", () => {
+    expect(normalizeClientIp("203.0.113.10")).toBe("203.0.113.10");
+    expect(normalizeClientIp("::ffff:203.0.113.10")).toBe("203.0.113.10");
+    expect(normalizeClientIp("2001:db8:abcd:12::1")).toBe(
+      "2001:0db8:abcd:0012::/64"
+    );
+    expect(normalizeClientIp("2001:db8:abcd:12:ffff:9999:8888:1")).toBe(
+      "2001:0db8:abcd:0012::/64"
+    );
+  });
+
+  it("enforces SameSite=Strict session cookies and verifies same-origin requests", () => {
+    const cookie = buildSessionCookie("tok.sig", true);
+    expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("SameSite=Strict");
+    expect(cookie).toContain("Secure");
+
+    expect(
+      isSameOriginRequest(
+        new Request("https://tool.anubis.id.vn/api/admin/tools", {
+          method: "GET",
+        })
+      )
+    ).toBe(true);
+    expect(
+      isSameOriginRequest(
+        new Request("https://tool.anubis.id.vn/api/admin/tools", {
+          method: "POST",
+          headers: { Origin: "https://tool.anubis.id.vn" },
+        })
+      )
+    ).toBe(true);
+    expect(
+      isSameOriginRequest(
+        new Request("https://tool.anubis.id.vn/api/admin/tools", {
+          method: "POST",
+          headers: { Origin: "https://evil.example" },
+        })
+      )
+    ).toBe(false);
+    expect(
+      isSameOriginRequest(
+        new Request("https://tool.anubis.id.vn/api/admin/tools", {
+          method: "DELETE",
+        })
+      )
+    ).toBe(false);
+  });
+
+  it("prevents PowerShell double-quote expression injection in generated scripts", () => {
+    const script = buildToolDownloadScript({
+      name: 'Evil $(calc.exe) " + (whoami) + " \'; Start-Process calc; \'\nNewline',
+      version: "$(Invoke-Expression 'bad')",
+      filename: "safe'file.exe",
+      downloadUrl: "https://tool.anubis.id.vn/d/test",
+      sha256: "not-a-valid-sha",
+    });
+
+    expect(script).toContain("Write-Host '[ToolHub] Downloading ");
+    expect(script).toContain("''");
+    expect(script).not.toContain('\nNewline');
+    expect(script).not.toContain('Write-Host "[ToolHub]');
+    expect(script).not.toContain("Get-FileHash");
+
+    const rdScript = buildRustDeskInstallScript(
+      "https://example.com/rd.exe",
+      "rd.exe",
+      "$(calc)"
+    );
+    expect(rdScript).toContain(
+      "Write-Host '[ToolHub] Downloading RustDesk Self-Host ($(calc))...' -ForegroundColor Yellow"
+    );
+  });
+
+  it("validates stored R2 keys including legacy uploads/sordum while blocking traversal", () => {
+    expect(r2StoredKeySchema.safeParse("uploads/sordum/Wub-v1.8.zip").success).toBe(
+      true
+    );
+    expect(
+      toolInputSchema.safeParse({
+        slug: "wub",
+        name: "Wub",
+        source_type: "r2",
+        r2_key: "uploads/sordum/Wub-v1.8.zip",
+      }).success
+    ).toBe(true);
+    expect(
+      toolInputSchema.safeParse({
+        slug: "bad-r2",
+        name: "Bad R2",
+        source_type: "r2",
+        r2_key: "secret/private.zip",
+      }).success
+    ).toBe(false);
+    expect(
+      toolInputSchema.safeParse({
+        slug: "bad-r2-trav",
+        name: "Bad R2",
+        source_type: "r2",
+        r2_key: "uploads/../secret/private.zip",
+      }).success
+    ).toBe(false);
   });
 });
