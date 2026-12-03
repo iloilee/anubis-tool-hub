@@ -80,10 +80,12 @@ export async function constantTimeEqual(a: string, b: string): Promise<boolean> 
 
 export async function createSessionToken(
   secret: string,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  jti: string = crypto.randomUUID()
 ): Promise<string> {
   const payload = {
     sub: "admin",
+    jti,
     exp: Math.floor(nowMs / 1000) + SESSION_TTL_SECONDS,
   };
   const payloadB64 = toBase64Url(textEncoder.encode(JSON.stringify(payload)));
@@ -98,13 +100,25 @@ export async function verifySessionToken(
   secret: string,
   nowMs = Date.now()
 ): Promise<boolean> {
-  if (!token || !secret) return false;
+  return (await parseSessionToken(token, secret, nowMs)) !== null;
+}
+
+/**
+ * Verifies signature + expiry and returns the session claims. `jti` is empty for
+ * legacy tokens issued before server-side session tracking existed.
+ */
+export async function parseSessionToken(
+  token: string | undefined | null,
+  secret: string,
+  nowMs = Date.now()
+): Promise<{ jti: string; exp: number } | null> {
+  if (!token || !secret) return null;
   const parts = token.split(".");
-  if (parts.length !== 2) return false;
+  if (parts.length !== 2) return null;
 
   const [payloadB64, sigB64] = parts;
   const sigBytes = fromBase64Url(sigB64);
-  if (!sigBytes) return false;
+  if (!sigBytes) return null;
 
   const key = await importHmacKey(secret);
   const validSig = await crypto.subtle.verify(
@@ -113,35 +127,90 @@ export async function verifySessionToken(
     sigBytes,
     textEncoder.encode(payloadB64)
   );
-  if (!validSig) return false;
+  if (!validSig) return null;
 
   const payloadBytes = fromBase64Url(payloadB64);
-  if (!payloadBytes) return false;
+  if (!payloadBytes) return null;
 
   try {
     const parsed = JSON.parse(textDecoder.decode(payloadBytes)) as {
       sub?: unknown;
+      jti?: unknown;
       exp?: unknown;
     };
     if (parsed.sub !== "admin" || typeof parsed.exp !== "number") {
-      return false;
+      return null;
     }
-    return parsed.exp > Math.floor(nowMs / 1000);
+    if (parsed.exp <= Math.floor(nowMs / 1000)) return null;
+    return {
+      jti: typeof parsed.jti === "string" ? parsed.jti : "",
+      exp: parsed.exp,
+    };
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** Records a freshly issued session so it can be revoked on logout. */
+export async function storeSession(
+  db: D1Database,
+  token: string,
+  secret: string,
+  nowMs = Date.now()
+): Promise<void> {
+  const claims = await parseSessionToken(token, secret, nowMs);
+  if (!claims?.jti) return;
+  const nowSec = Math.floor(nowMs / 1000);
+  await db.batch([
+    db.prepare("DELETE FROM admin_sessions WHERE expires_at <= ?").bind(nowSec),
+    db
+      .prepare(
+        "INSERT INTO admin_sessions (jti, expires_at, created_at) VALUES (?, ?, ?)"
+      )
+      .bind(claims.jti, claims.exp, nowSec),
+  ]);
+}
+
+/** Valid signature + not expired + still present server-side (not logged out). */
+export async function isSessionActive(
+  db: D1Database,
+  token: string | undefined | null,
+  secret: string,
+  nowMs = Date.now()
+): Promise<boolean> {
+  const claims = await parseSessionToken(token, secret, nowMs);
+  if (!claims?.jti) return false;
+  const row = await db
+    .prepare("SELECT 1 AS ok FROM admin_sessions WHERE jti = ? AND expires_at > ?")
+    .bind(claims.jti, Math.floor(nowMs / 1000))
+    .first<{ ok: number }>();
+  return Boolean(row);
+}
+
+export async function revokeSession(
+  db: D1Database,
+  token: string | undefined | null,
+  secret: string
+): Promise<void> {
+  const claims = await parseSessionToken(token, secret);
+  if (!claims?.jti) return;
+  await db.prepare("DELETE FROM admin_sessions WHERE jti = ?").bind(claims.jti).run();
 }
 
 export async function createDownloadToken(
   slug: string,
   secret: string,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  boundIp?: string
 ): Promise<string> {
-  const payload = {
+  const payload: { sub: string; slug: string; exp: number; ip?: string } = {
     sub: "dl",
     slug,
     exp: Math.floor(nowMs / 1000) + DOWNLOAD_TOKEN_TTL_SECONDS,
   };
+  if (boundIp) {
+    payload.ip = boundIp;
+  }
   const payloadB64 = toBase64Url(textEncoder.encode(JSON.stringify(payload)));
   const key = await importHmacKey(secret);
   const sig = await crypto.subtle.sign("HMAC", key, textEncoder.encode(payloadB64));
@@ -153,7 +222,8 @@ export async function verifyDownloadToken(
   token: string | undefined | null,
   expectedSlug: string,
   secret: string,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  clientIp?: string
 ): Promise<boolean> {
   if (!token || !secret) return false;
   const parts = token.split(".");
@@ -180,12 +250,17 @@ export async function verifyDownloadToken(
       sub?: unknown;
       slug?: unknown;
       exp?: unknown;
+      ip?: unknown;
     };
     if (
       parsed.sub !== "dl" ||
       parsed.slug !== expectedSlug ||
       typeof parsed.exp !== "number"
     ) {
+      return false;
+    }
+    // IP-bound tokens only work from the network that unlocked them.
+    if (parsed.ip !== undefined && parsed.ip !== clientIp) {
       return false;
     }
     return parsed.exp > Math.floor(nowMs / 1000);

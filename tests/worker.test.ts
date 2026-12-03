@@ -8,7 +8,11 @@ import {
   createSessionToken,
   formatLockoutRemaining,
   isSameOriginRequest,
+  isSessionActive,
   normalizeClientIp,
+  parseSessionToken,
+  revokeSession,
+  storeSession,
   verifyDownloadToken,
   verifySessionToken,
   type RateLimitState,
@@ -366,6 +370,85 @@ describe("rustdesk self-host helpers", () => {
     const [p, s] = token.split(".");
     const tampered = `${p}.${s.startsWith("A") ? "B" : "A"}${s.slice(1)}`;
     expect(await verifyDownloadToken(tampered, "rustdesk", secret, now + 30_000)).toBe(false);
+  });
+
+  it("binds download tokens to the unlocking client IP", async () => {
+    const secret = "c".repeat(64);
+    const now = 1_700_000_000_000;
+    const ip = "203.0.113.7";
+    const token = await createDownloadToken("windows-cleanup", secret, now, ip);
+
+    expect(
+      await verifyDownloadToken(token, "windows-cleanup", secret, now + 10_000, ip)
+    ).toBe(true);
+    expect(
+      await verifyDownloadToken(token, "windows-cleanup", secret, now + 10_000, "198.51.100.9")
+    ).toBe(false);
+    expect(
+      await verifyDownloadToken(token, "windows-cleanup", secret, now + 10_000)
+    ).toBe(false);
+  });
+});
+
+function makeFakeSessionDb() {
+  const rows = new Map<string, { expires_at: number }>();
+  const stmt = (sql: string, args: unknown[] = []) => ({
+    bind: (...next: unknown[]) => stmt(sql, next),
+    async first<T>(): Promise<T | null> {
+      if (sql.startsWith("SELECT 1 AS ok FROM admin_sessions")) {
+        const row = rows.get(args[0] as string);
+        return row && row.expires_at > (args[1] as number)
+          ? ({ ok: 1 } as T)
+          : null;
+      }
+      throw new Error(`unexpected first(): ${sql}`);
+    },
+    async run() {
+      if (sql.startsWith("INSERT INTO admin_sessions")) {
+        rows.set(args[0] as string, { expires_at: args[1] as number });
+      } else if (sql.startsWith("DELETE FROM admin_sessions WHERE jti")) {
+        rows.delete(args[0] as string);
+      } else if (sql.startsWith("DELETE FROM admin_sessions WHERE expires_at")) {
+        for (const [k, v] of rows) if (v.expires_at <= (args[0] as number)) rows.delete(k);
+      } else {
+        throw new Error(`unexpected run(): ${sql}`);
+      }
+      return { success: true };
+    },
+  });
+  const db = {
+    prepare: (sql: string) => stmt(sql),
+    async batch(list: Array<{ run: () => Promise<unknown> }>) {
+      for (const s of list) await s.run();
+      return [];
+    },
+  };
+  return { db: db as unknown as D1Database, rows };
+}
+
+describe("revocable admin sessions", () => {
+  it("stores sessions on login, rejects legacy jti-less tokens, and revokes on logout", async () => {
+    const secret = "d".repeat(64);
+    const { db, rows } = makeFakeSessionDb();
+
+    const token = await createSessionToken(secret);
+    const claims = await parseSessionToken(token, secret);
+    expect(claims?.jti).toMatch(/^[0-9a-f-]{36}$/);
+
+    expect(await isSessionActive(db, token, secret)).toBe(false);
+    await storeSession(db, token, secret);
+    expect(rows.size).toBe(1);
+    expect(await isSessionActive(db, token, secret)).toBe(true);
+
+    await revokeSession(db, token, secret);
+    expect(rows.size).toBe(0);
+    expect(await isSessionActive(db, token, secret)).toBe(false);
+    // Signature is still valid, but the server no longer accepts the session.
+    expect(await verifySessionToken(token, secret)).toBe(true);
+
+    const legacy = await createSessionToken(secret, Date.now(), "");
+    expect((await parseSessionToken(legacy, secret))?.jti).toBe("");
+    expect(await isSessionActive(db, legacy, secret)).toBe(false);
   });
 });
 

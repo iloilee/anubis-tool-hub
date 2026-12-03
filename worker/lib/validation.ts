@@ -114,7 +114,7 @@ export const toolInputSchema = z
         !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(data.github_repo)
       ) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: "custom",
           path: ["github_repo"],
           message: "Nhập repo GitHub đúng định dạng owner/repo (vd: iloilee/BatchIPServer_CS)",
         });
@@ -124,13 +124,13 @@ export const toolInputSchema = z
     if (data.source_type === "r2") {
       if (!data.r2_key) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: "custom",
           path: ["r2_key"],
           message: "Vui lòng upload file lên R2 trước khi lưu",
         });
       } else if (!r2StoredKeySchema.safeParse(data.r2_key).success) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: "custom",
           path: ["r2_key"],
           message: "R2 key không hợp lệ",
         });
@@ -140,7 +140,7 @@ export const toolInputSchema = z
     if (data.source_type === "external") {
       if (!data.external_url || !isValidHttpUrl(data.external_url)) {
         ctx.addIssue({
-          code: z.ZodIssueCode.custom,
+          code: "custom",
           path: ["external_url"],
           message: "Link ngoài phải là URL hợp lệ bắt đầu bằng http:// hoặc https://",
         });

@@ -11,9 +11,11 @@ import {
   formatLockoutRemaining,
   getClientIp,
   isSameOriginRequest,
+  isSessionActive,
   recordFailedLogin,
+  revokeSession,
+  storeSession,
   verifyDownloadToken,
-  verifySessionToken,
 } from "./lib/auth";
 import {
   ensureFreshGithubTool,
@@ -204,7 +206,7 @@ app.use("/api/admin/*", async (c, next) => {
   }
   const token = extractSessionToken(c.req.header("Cookie"));
   const secret = c.env.SESSION_SECRET;
-  const ok = await verifySessionToken(token, secret);
+  const ok = await isSessionActive(c.env.DB, token, secret);
   if (!ok) {
     return c.json({ error: "Chưa đăng nhập Admin" }, 401);
   }
@@ -284,14 +286,23 @@ app.post("/api/tools/:slug/verify-pin", async (c) => {
     return c.json({ error: "Máy chủ chưa cấu hình SESSION_SECRET" }, 500);
   }
 
-  const token = await createDownloadToken(tool.slug, c.env.SESSION_SECRET);
+  const token = await createDownloadToken(
+    tool.slug,
+    c.env.SESSION_SECRET,
+    undefined,
+    getClientIp(c.req.raw)
+  );
   return c.json({ ok: true, token });
 });
 
 // ================= AUTH API =================
 app.get("/api/auth/me", async (c) => {
   const token = extractSessionToken(c.req.header("Cookie"));
-  const authenticated = await verifySessionToken(token, c.env.SESSION_SECRET);
+  const authenticated = await isSessionActive(
+    c.env.DB,
+    token,
+    c.env.SESSION_SECRET
+  );
   return c.json({ authenticated });
 });
 
@@ -358,15 +369,21 @@ app.post("/api/auth/login", async (c) => {
 
   await clearLoginAttempts(c.env.DB, rateKey);
   const token = await createSessionToken(sessionSecret);
+  await storeSession(c.env.DB, token, sessionSecret);
   const isHttps = new URL(c.req.url).protocol === "https:";
   c.header("Set-Cookie", buildSessionCookie(token, isHttps));
   return c.json({ authenticated: true });
 });
 
-app.post("/api/auth/logout", (c) => {
+app.post("/api/auth/logout", async (c) => {
   if (!isSameOriginRequest(c.req.raw)) {
     return c.json({ error: "Yêu cầu không hợp lệ (Origin mismatch)" }, 403);
   }
+  await revokeSession(
+    c.env.DB,
+    extractSessionToken(c.req.header("Cookie")),
+    c.env.SESSION_SECRET
+  );
   const isHttps = new URL(c.req.url).protocol === "https:";
   c.header("Set-Cookie", buildSessionCookie("", isHttps, true));
   return c.json({ authenticated: false });
@@ -812,7 +829,9 @@ async function handleDownload(
     const tokenOk = await verifyDownloadToken(
       c.req.query("t"),
       tool.slug,
-      c.env.SESSION_SECRET
+      c.env.SESSION_SECRET,
+      undefined,
+      getClientIp(c.req.raw)
     );
 
     if (!tokenOk) {
@@ -1077,7 +1096,12 @@ app.get("/ps/:slug", async (c) => {
       });
     }
 
-    const dlToken = await createDownloadToken(tool.slug, c.env.SESSION_SECRET);
+    const dlToken = await createDownloadToken(
+      tool.slug,
+      c.env.SESSION_SECRET,
+      undefined,
+      getClientIp(c.req.raw)
+    );
     const filename = sanitizeFilename(tool.filename || `${tool.slug}.exe`);
     const downloadUrl = `${origin}/d/${tool.slug}?t=${encodeURIComponent(dlToken)}`;
 
