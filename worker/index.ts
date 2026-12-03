@@ -15,7 +15,11 @@ import {
   verifyDownloadToken,
   verifySessionToken,
 } from "./lib/auth";
-import { ensureFreshGithubTool, syncGithubRelease } from "./lib/github";
+import {
+  ensureFreshGithubTool,
+  fetchAuthenticatedReleaseAsset,
+  syncGithubRelease,
+} from "./lib/github";
 import {
   ensureFreshVendorTool,
   isVendorAutoSyncTool,
@@ -896,10 +900,24 @@ async function handleDownload(
     }
 
     if (protectedByPin) {
-      const upstream = await fetch(fresh.cached_download_url, {
-        redirect: "follow",
-        headers: { "User-Agent": "anubis-tool-hub/1.0" },
-      });
+      let upstream: Response | null = null;
+      if (c.env.GITHUB_TOKEN && tool.github_repo) {
+        try {
+          upstream = await fetchAuthenticatedReleaseAsset(
+            tool.github_repo,
+            tool.github_asset_pattern,
+            c.env.GITHUB_TOKEN
+          );
+        } catch {
+          upstream = null;
+        }
+      }
+      if (!upstream || !upstream.ok) {
+        upstream = await fetch(fresh.cached_download_url, {
+          redirect: "follow",
+          headers: { "User-Agent": "anubis-tool-hub/1.0" },
+        });
+      }
       if (!upstream.ok || !upstream.body) {
         return c.json(
           { error: "Không tải được file từ GitHub Releases" },

@@ -21,6 +21,8 @@ export interface GithubReleaseAsset {
   name: string;
   size: number;
   browser_download_url: string;
+  /** API URL (`/repos/{owner}/{repo}/releases/assets/{id}`), required for private repos. */
+  url?: string;
 }
 
 export interface GithubLatestRelease {
@@ -42,6 +44,47 @@ export function pickReleaseAsset(
     if (matched) return matched;
   }
   return assets[0];
+}
+
+/**
+ * Streams the latest release asset through the authenticated GitHub API so that
+ * assets of private repositories can be served. `browser_download_url` returns
+ * 404 for private repos, so we resolve the asset API URL and follow its signed
+ * redirect manually (without forwarding the token to the storage host).
+ */
+export async function fetchAuthenticatedReleaseAsset(
+  repo: string,
+  pattern: string | null | undefined,
+  githubToken: string
+): Promise<Response | null> {
+  const authHeaders = {
+    Authorization: `Bearer ${githubToken}`,
+    "User-Agent": "anubis-tool-hub",
+  };
+
+  const releaseRes = await fetchWithTimeout(
+    `https://api.github.com/repos/${repo}/releases/latest`,
+    { headers: { ...authHeaders, Accept: "application/vnd.github+json" } }
+  );
+  if (!releaseRes.ok) return null;
+
+  const release = (await releaseRes.json()) as GithubLatestRelease;
+  const asset = pickReleaseAsset(release.assets, pattern);
+  if (!asset?.url) return null;
+
+  const assetRes = await fetchWithTimeout(asset.url, {
+    headers: { ...authHeaders, Accept: "application/octet-stream" },
+    redirect: "manual",
+  });
+
+  if (assetRes.status >= 300 && assetRes.status < 400) {
+    const location = assetRes.headers.get("Location");
+    if (!location) return null;
+    // No timeout signal here: it would abort the body stream of large files.
+    return fetch(location, { headers: { "User-Agent": "anubis-tool-hub" } });
+  }
+
+  return assetRes.ok ? assetRes : null;
 }
 
 export function isGithubSyncStale(syncedAt: string | null, nowMs = Date.now()): boolean {

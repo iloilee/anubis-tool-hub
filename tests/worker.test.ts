@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { StreamingSha256 } from "../src/lib/sha256";
 import {
   buildSessionCookie,
@@ -13,7 +13,7 @@ import {
   verifySessionToken,
   type RateLimitState,
 } from "../worker/lib/auth";
-import { pickReleaseAsset } from "../worker/lib/github";
+import { fetchAuthenticatedReleaseAsset, pickReleaseAsset } from "../worker/lib/github";
 import { groupToolsForDisplay } from "../src/lib/toolGroups";
 import type { PublicTool } from "../src/types";
 import {
@@ -147,6 +147,59 @@ describe("github release picker", () => {
       "BatchIPServer-source.zip"
     );
     expect(pickReleaseAsset([], ".exe")).toBeNull();
+  });
+
+  it("streams private release assets via the API URL without leaking the token to the redirect host", async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
+      calls.push({ url: input, init });
+      if (input.endsWith("/releases/latest")) {
+        return new Response(
+          JSON.stringify({
+            tag_name: "v1.0.0",
+            assets: [
+              {
+                name: "windows_cleanup.bat",
+                size: 10,
+                browser_download_url: "https://github.com/x/y/releases/download/v1.0.0/windows_cleanup.bat",
+                url: "https://api.github.com/repos/iloilee/windows_cleanup/releases/assets/42",
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (input.endsWith("/releases/assets/42")) {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: "https://objects.githubusercontent.com/signed?x=1" },
+        });
+      }
+      return new Response("@echo off", { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      const res = await fetchAuthenticatedReleaseAsset(
+        "iloilee/windows_cleanup",
+        ".bat",
+        "ghp_test"
+      );
+      expect(res?.ok).toBe(true);
+      expect(await res?.text()).toBe("@echo off");
+
+      expect(calls).toHaveLength(3);
+      const assetHeaders = calls[1].init?.headers as Record<string, string>;
+      expect(assetHeaders.Accept).toBe("application/octet-stream");
+      expect(assetHeaders.Authorization).toBe("Bearer ghp_test");
+      expect(calls[1].init?.redirect).toBe("manual");
+
+      const finalHeaders = calls[2].init?.headers as Record<string, string>;
+      expect(calls[2].url).toBe("https://objects.githubusercontent.com/signed?x=1");
+      expect(finalHeaders.Authorization).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
