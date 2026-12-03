@@ -45,7 +45,22 @@ function canManualSync(tool: AdminTool): boolean {
     tool.external_url.includes("sourceforge.net/projects/crystaldisk") ||
     tool.external_url.includes("pkgs.tailscale.com/stable/") ||
     tool.external_url.includes("download.virtualbox.org/virtualbox/") ||
-    tool.external_url.includes("www.techpowerup.com/download/")
+    tool.external_url.includes("www.techpowerup.com/download/") ||
+    tool.external_url.includes("edge.microsoft.com/") ||
+    tool.external_url.includes("delivery.mp.microsoft.com/") ||
+    tool.external_url.includes("c2rsetup.officeapps.live.com/") ||
+    tool.external_url.includes("code.visualstudio.com/sha/download") ||
+    tool.external_url.includes("discord.com/api/downloads/") ||
+    tool.external_url.includes("sourceforge.net/projects/") ||
+    tool.external_url.includes("download.cpuid.com/hwmonitor/") ||
+    tool.external_url.includes("www.alcpu.com/CoreTemp/") ||
+    tool.external_url.includes("diskanalyzer.com/files/") ||
+    tool.external_url.includes("internetdownloadmanager.com/") ||
+    tool.external_url.includes("www.ocbase.com/download/") ||
+    tool.external_url.includes("steamstatic.com/client/installer/") ||
+    tool.external_url.includes("www.sac.sk/download/utildiag/") ||
+    tool.external_url.includes("storage.googleapis.com/antigravity-public/") ||
+    tool.external_url.includes("cdn01.foxitsoftware.com/")
   );
 }
 

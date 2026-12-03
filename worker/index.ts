@@ -80,7 +80,7 @@ async function ensureFreshTool(
     return ensureFreshGithubTool(db, tool, githubToken);
   }
   if (isVendorAutoSyncTool(tool)) {
-    return ensureFreshVendorTool(db, tool);
+    return ensureFreshVendorTool(db, tool, githubToken);
   }
   return tool;
 }
@@ -612,7 +612,11 @@ app.post("/api/admin/tools/:id/sync", async (c) => {
   }
 
   if (isVendorAutoSyncTool(current)) {
-    const refreshed = await syncVendorTool(c.env.DB, current);
+    const refreshed = await syncVendorTool(
+      c.env.DB,
+      current,
+      c.env.GITHUB_TOKEN
+    );
     return c.json({ tool: refreshed });
   }
 

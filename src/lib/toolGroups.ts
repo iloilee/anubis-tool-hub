@@ -76,6 +76,14 @@ const TOOL_GROUPS: GroupSpec[] = [
     ],
   },
   {
+    key: "group:edge",
+    groupTitle: "Microsoft Edge",
+    variants: [
+      { slug: "edge", tabLabel: "Microsoft Edge", subLabel: "Offline" },
+      { slug: "edge-web", tabLabel: "Microsoft Edge", subLabel: "Web" },
+    ],
+  },
+  {
     key: "group:windows-cleanup",
     groupTitle: "Windows Cleanup",
     variants: [

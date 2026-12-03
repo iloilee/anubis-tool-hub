@@ -31,8 +31,13 @@ import {
   parseAnyDeskWindowsVersion,
   parseBitwardenRedirect,
   parseChromeVersionHistory,
+  parseCoreTempDownload,
   parseCpuZDownload,
+  parseDiscordRedirect,
+  parseEdgeEnterpriseRelease,
   parseFirefoxVersion,
+  parseHwMonitorDownload,
+  parseIdmDownload,
   parseSourceForgeLatestRedirect,
   parseTailscaleVersion,
   parseTechPowerUpVersion,
@@ -40,8 +45,12 @@ import {
   parseUniKeyDownload,
   parseVirtualBoxVersion,
   parseVirtualBoxWinExe,
+  parseVsCodeRedirect,
   parseWinRarDownload,
+  parseWingetInstallerYaml,
+  parseWizTreeDownload,
   parseZaloRedirect,
+  pickLatestSemverName,
 } from "../worker/lib/vendorSync";
 import {
   buildRustDeskFilename,
@@ -1049,5 +1058,207 @@ describe("security hardening helpers", () => {
         r2_key: "uploads/../secret/private.zip",
       }).success
     ).toBe(false);
+  });
+
+  it("groups Microsoft Edge Offline/Web and parses Winget & new vendor auto-sync sources", () => {
+    const edgeEntries = groupToolsForDisplay([
+      makePublicTool(46, "edge", "Microsoft Edge (Offline MSI)", "v158.0.4370.45"),
+      makePublicTool(47, "edge-web", "Microsoft Edge (Web Installer)", "v158.0.4370.45"),
+    ]);
+    expect(edgeEntries).toHaveLength(1);
+    expect(edgeEntries[0].groupTitle).toBe("Microsoft Edge");
+    expect(edgeEntries[0].variants.map((v) => `${v.subLabel}:${v.tool.slug}`)).toEqual([
+      "Offline:edge",
+      "Web:edge-web",
+    ]);
+
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url:
+          "https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/abc/MicrosoftEdgeEnterpriseX64.msi",
+      })
+    ).toBe("edge-msi");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url:
+          "https://c2rsetup.officeapps.live.com/c2r/downloadEdge.aspx?platform=Default&source=EdgeStablePage&Channel=Stable&language=en",
+      })
+    ).toBe("edge-web");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url: "https://code.visualstudio.com/sha/download?build=stable&os=win32-x64-user",
+      })
+    ).toBe("vscode");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url:
+          "https://discord.com/api/downloads/distributions/app/installers/latest?channel=stable&platform=win&arch=x64",
+      })
+    ).toBe("discord");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url: "https://sourceforge.net/projects/xampp/files/latest/download",
+      })
+    ).toBe("sourceforge-latest");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url: "https://sourceforge.net/projects/qbittorrent/files/latest/download",
+      })
+    ).toBe("sourceforge-latest");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url: "https://www.techpowerup.com/download/furmark/",
+      })
+    ).toBe("techpowerup-furmark");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url: "https://www.ocbase.com/download/edition:Personal",
+      })
+    ).toBe("occt");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url: "https://cdn.fastly.steamstatic.com/client/installer/SteamSetup.exe",
+      })
+    ).toBe("steam");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url: "https://www.sac.sk/download/utildiag/hwi_860x.exe",
+      })
+    ).toBe("winget-hwinfo");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url:
+          "https://storage.googleapis.com/antigravity-public/antigravity-hub/2.9.1-123/windows-x64/Antigravity-x64.exe",
+      })
+    ).toBe("winget-antigravity");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url:
+          "https://cdn01.foxitsoftware.com/product/reader/desktop/win/2025.2.0/FoxitPDFReader20252_L10N_Setup_Prom_x64.exe",
+      })
+    ).toBe("winget-foxit");
+
+    expect(
+      parseEdgeEnterpriseRelease([
+        { Product: "Beta", Releases: [] },
+        {
+          Product: "Stable",
+          Releases: [
+            {
+              Platform: "Windows",
+              Architecture: "x64",
+              ProductVersion: "158.0.4370.45",
+              Artifacts: [{ Location: "https://msedge.example/MicrosoftEdgeEnterpriseX64.msi", SizeInBytes: 294813696 }],
+            },
+          ],
+        },
+      ])
+    ).toEqual({
+      version: "158.0.4370.45",
+      url: "https://msedge.example/MicrosoftEdgeEnterpriseX64.msi",
+      fileSize: 294813696,
+    });
+
+    expect(
+      parseVsCodeRedirect(
+        "https://vscode.download.prss.microsoft.com/dbazure/download/stable/abc/VSCodeUserSetup-x64-1.149.0.exe"
+      )
+    ).toEqual({
+      version: "1.149.0",
+      filename: "VSCodeUserSetup-x64-1.149.0.exe",
+    });
+
+    expect(
+      parseDiscordRedirect(
+        "https://stable.dl2.discordapp.net/distro/app/stable/win/x64/1.0.9270/DiscordSetup.exe"
+      )
+    ).toEqual({
+      version: "1.0.9270",
+      filename: "DiscordSetup.exe",
+    });
+
+    expect(
+      parseSourceForgeLatestRedirect(
+        "https://downloads.sourceforge.net/project/xampp/XAMPP%20Windows/8.2.12/xampp-windows-x64-8.2.12-0-VS16-installer.exe?ts=abc"
+      )
+    ).toEqual({
+      version: "8.2.12",
+      filename: "xampp-windows-x64-8.2.12-0-VS16-installer.exe",
+    });
+
+    expect(
+      parseSourceForgeLatestRedirect(
+        "https://downloads.sourceforge.net/project/qbittorrent/qbittorrent-win32/qbittorrent-5.3.0/qbittorrent_5.3.0_x64_setup.exe?ts=abc"
+      )
+    ).toEqual({
+      version: "5.3.0",
+      filename: "qbittorrent_5.3.0_x64_setup.exe",
+    });
+
+    expect(parseHwMonitorDownload('<a href="/hwmonitor/hwmonitor_1.68.exe">DL</a>')).toEqual({
+      url: "https://download.cpuid.com/hwmonitor/hwmonitor_1.68.exe",
+      version: "1.68",
+      filename: "hwmonitor_1.68.exe",
+    });
+
+    expect(
+      parseCoreTempDownload('<a href="Core-Temp-setup-v1.21.0.207.exe">DL</a>')
+    ).toEqual({
+      url: "https://www.alcpu.com/CoreTemp/Core-Temp-setup-v1.21.0.207.exe",
+      version: "1.21.0.207",
+      filename: "Core-Temp-setup-v1.21.0.207.exe",
+    });
+
+    expect(
+      parseWizTreeDownload('<a href="/files/wiztree_4_34_setup.exe">DL</a>')
+    ).toEqual({
+      url: "https://diskanalyzer.com/files/wiztree_4_34_setup.exe",
+      version: "4.34",
+      filename: "wiztree_4_34_setup.exe",
+    });
+
+    expect(
+      parseIdmDownload('<a href="https://mirror2.internetdownloadmanager.com/idman643build19.exe">DL</a>')
+    ).toEqual({
+      url: "https://mirror2.internetdownloadmanager.com/idman643build19.exe",
+      version: "6.43 Build 19",
+      filename: "idman643build19.exe",
+    });
+
+    expect(parseTechPowerUpVersion("<h1>FurMark v2.11.0.4 Download</h1>", "furmark")).toBe(
+      "2.11.0.4"
+    );
+
+    expect(pickLatestSemverName(["2.9.0", "2.10.0", "2.9.1", "README"])).toBe("2.10.0");
+
+    expect(
+      parseWingetInstallerYaml(
+        [
+          "Installers:",
+          "- Architecture: arm64",
+          "  InstallerUrl: https://example.com/app-arm64.exe",
+          "  InstallerSha256: " + "b".repeat(64),
+          "- Architecture: x64",
+          "  InstallerUrl: https://example.com/app-x64.exe",
+          "  InstallerSha256: " + "A".repeat(64),
+        ].join("\n")
+      )
+    ).toEqual({
+      url: "https://example.com/app-x64.exe",
+      sha256: "a".repeat(64),
+      filename: "app-x64.exe",
+    });
   });
 });

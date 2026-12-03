@@ -19,7 +19,21 @@ export type VendorKind =
   | "tailscale"
   | "virtualbox"
   | "techpowerup-gpuz"
-  | "techpowerup-vmware";
+  | "techpowerup-vmware"
+  | "edge-msi"
+  | "edge-web"
+  | "vscode"
+  | "discord"
+  | "hwmonitor"
+  | "coretemp"
+  | "wiztree"
+  | "idm"
+  | "techpowerup-furmark"
+  | "occt"
+  | "steam"
+  | "winget-hwinfo"
+  | "winget-antigravity"
+  | "winget-foxit";
 
 const ANYDESK_URL_RE = /^https:\/\/download\.anydesk\.com\/AnyDesk\.exe$/i;
 const ULTRAVIEWER_URL_RE =
@@ -42,7 +56,7 @@ const UNIKEY_URL_RE =
 const CPUZ_URL_RE =
   /^https:\/\/download\.cpuid\.com\/cpu-z\/cpu-z_[0-9.]+-en\.exe$/i;
 const SOURCEFORGE_LATEST_RE =
-  /^https:\/\/sourceforge\.net\/projects\/(?:crystaldiskmark|crystaldiskinfo)\/files\/latest\/download$/i;
+  /^https:\/\/sourceforge\.net\/projects\/(?:crystaldiskmark|crystaldiskinfo|xampp|qbittorrent)\/files\/latest\/download$/i;
 const TAILSCALE_URL_RE =
   /^https:\/\/pkgs\.tailscale\.com\/stable\/tailscale-setup-latest\.exe$/i;
 const VIRTUALBOX_URL_RE =
@@ -51,6 +65,34 @@ const TECHPOWERUP_GPUZ_RE =
   /^https:\/\/www\.techpowerup\.com\/download\/techpowerup-gpu-z\/?$/i;
 const TECHPOWERUP_VMWARE_RE =
   /^https:\/\/www\.techpowerup\.com\/download\/vmware-workstation-pro\/?$/i;
+const EDGE_MSI_URL_RE =
+  /^https:\/\/msedge\.sf\.dl\.delivery\.mp\.microsoft\.com\/.*\/MicrosoftEdgeEnterpriseX64\.msi$/i;
+const EDGE_WEB_URL_RE =
+  /^https:\/\/c2rsetup\.officeapps\.live\.com\/c2r\/downloadEdge\.aspx\b/i;
+const VSCODE_URL_RE =
+  /^https:\/\/code\.visualstudio\.com\/sha\/download\?build=stable&os=win32-x64(?:-user)?$/i;
+const DISCORD_URL_RE =
+  /^https:\/\/discord\.com\/api\/downloads\/distributions\/app\/installers\/latest\?channel=stable&platform=win&arch=x64$/i;
+const HWMONITOR_URL_RE =
+  /^https:\/\/download\.cpuid\.com\/hwmonitor\/hwmonitor_[0-9.]+\.exe$/i;
+const CORETEMP_URL_RE =
+  /^https:\/\/www\.alcpu\.com\/CoreTemp\/Core-Temp-setup-v[^/]+\.exe$/i;
+const WIZTREE_URL_RE =
+  /^https:\/\/diskanalyzer\.com\/files\/wiztree_[0-9_]+_setup\.exe$/i;
+const IDM_URL_RE =
+  /^https:\/\/mirror2?\.internetdownloadmanager\.com\/idman[0-9a-z]+\.exe$/i;
+const TECHPOWERUP_FURMARK_RE =
+  /^https:\/\/www\.techpowerup\.com\/download\/furmark\/?$/i;
+const OCCT_URL_RE =
+  /^https:\/\/www\.ocbase\.com\/download\/edition:Personal$/i;
+const STEAM_URL_RE =
+  /^https:\/\/cdn\.fastly\.steamstatic\.com\/client\/installer\/SteamSetup\.exe$/i;
+const WINGET_HWINFO_RE =
+  /^https:\/\/www\.sac\.sk\/download\/utildiag\/hwi_[0-9]+x?\.exe$/i;
+const WINGET_ANTIGRAVITY_RE =
+  /^https:\/\/storage\.googleapis\.com\/antigravity-public\/antigravity-hub\/[^/]+\/windows-x64\/Antigravity-x64\.exe$/i;
+const WINGET_FOXIT_RE =
+  /^https:\/\/cdn01\.foxitsoftware\.com\/product\/reader\/desktop\/win\/[^/]+\/FoxitPDFReader[^/]+\.exe$/i;
 
 const FETCH_TIMEOUT_MS = 8_000;
 const FETCH_HEADERS = { "User-Agent": "anubis-tool-hub" };
@@ -91,6 +133,20 @@ export function detectVendorKind(
   if (VIRTUALBOX_URL_RE.test(url)) return "virtualbox";
   if (TECHPOWERUP_GPUZ_RE.test(url)) return "techpowerup-gpuz";
   if (TECHPOWERUP_VMWARE_RE.test(url)) return "techpowerup-vmware";
+  if (EDGE_MSI_URL_RE.test(url)) return "edge-msi";
+  if (EDGE_WEB_URL_RE.test(url)) return "edge-web";
+  if (VSCODE_URL_RE.test(url)) return "vscode";
+  if (DISCORD_URL_RE.test(url)) return "discord";
+  if (HWMONITOR_URL_RE.test(url)) return "hwmonitor";
+  if (CORETEMP_URL_RE.test(url)) return "coretemp";
+  if (WIZTREE_URL_RE.test(url)) return "wiztree";
+  if (IDM_URL_RE.test(url)) return "idm";
+  if (TECHPOWERUP_FURMARK_RE.test(url)) return "techpowerup-furmark";
+  if (OCCT_URL_RE.test(url)) return "occt";
+  if (STEAM_URL_RE.test(url)) return "steam";
+  if (WINGET_HWINFO_RE.test(url)) return "winget-hwinfo";
+  if (WINGET_ANTIGRAVITY_RE.test(url)) return "winget-antigravity";
+  if (WINGET_FOXIT_RE.test(url)) return "winget-foxit";
   return null;
 }
 
@@ -229,7 +285,7 @@ export function parseSourceForgeLatestRedirect(
 ): { version: string; filename: string } | null {
   if (!location) return null;
   const match = location.match(
-    /project\/[^/]+\/([0-9]+(?:\.[0-9]+)+)\/([^/?#]+\.(?:zip|exe))/i
+    /project\/[^/]+\/(?:[^/]+\/)*?(?:qbittorrent-)?([0-9]+(?:\.[0-9]+)+)\/([^/?#]+\.(?:zip|exe))/i
   );
   if (!match) return null;
   return { version: match[1], filename: match[2] };
@@ -261,14 +317,180 @@ export function parseVirtualBoxWinExe(html: string): string | null {
 
 export function parseTechPowerUpVersion(
   html: string,
-  app: "gpuz" | "vmware"
+  app: "gpuz" | "vmware" | "furmark"
 ): string | null {
   const re =
     app === "gpuz"
       ? /TechPowerUp\s+GPU-Z\s+v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)/i
-      : /VMware\s+Workstation\s+Pro\s+([0-9A-Za-z.\-]+)/i;
+      : app === "furmark"
+        ? /FurMark\s+v?([0-9]+(?:\.[0-9]+)+)/i
+        : /VMware\s+Workstation\s+Pro\s+([0-9A-Za-z.\-]+)/i;
   const match = html.match(re);
   return match ? match[1] : null;
+}
+
+export function parseEdgeEnterpriseRelease(
+  json: unknown
+): { version: string; url: string; fileSize: number } | null {
+  if (!Array.isArray(json)) return null;
+  const stable = json.find(
+    (item): item is { Product?: unknown; Releases?: unknown } =>
+      Boolean(item && typeof item === "object" && (item as { Product?: unknown }).Product === "Stable")
+  );
+  if (!stable || !Array.isArray(stable.Releases)) return null;
+
+  const rel = stable.Releases.find(
+    (r): r is {
+      Platform?: unknown;
+      Architecture?: unknown;
+      ProductVersion?: unknown;
+      Artifacts?: unknown;
+    } =>
+      Boolean(
+        r &&
+          typeof r === "object" &&
+          (r as { Platform?: unknown }).Platform === "Windows" &&
+          (r as { Architecture?: unknown }).Architecture === "x64"
+      )
+  );
+  if (!rel || typeof rel.ProductVersion !== "string" || !Array.isArray(rel.Artifacts)) {
+    return null;
+  }
+
+  const artifact = rel.Artifacts[0] as
+    | { Location?: unknown; SizeInBytes?: unknown }
+    | undefined;
+  if (!artifact || typeof artifact.Location !== "string" || !artifact.Location.trim()) {
+    return null;
+  }
+
+  return {
+    version: rel.ProductVersion.trim(),
+    url: artifact.Location.trim(),
+    fileSize: Number(artifact.SizeInBytes || 0) || 0,
+  };
+}
+
+export function parseVsCodeRedirect(
+  location: string | null
+): { version: string; filename: string } | null {
+  if (!location) return null;
+  const match = location.match(
+    /(VSCode(?:User)?Setup-x64-([0-9]+(?:\.[0-9]+)+)\.exe)(?:$|\?)/i
+  );
+  if (!match) return null;
+  return { filename: match[1], version: match[2] };
+}
+
+export function parseDiscordRedirect(
+  location: string | null
+): { version: string; filename: string } | null {
+  if (!location) return null;
+  const match = location.match(
+    /\/win\/x64\/([0-9]+(?:\.[0-9]+)+)\/(DiscordSetup\.exe)(?:$|\?)/i
+  );
+  if (!match) return null;
+  return { version: match[1], filename: match[2] };
+}
+
+export function parseHwMonitorDownload(
+  html: string
+): { url: string; version: string; filename: string } | null {
+  const match = html.match(/(hwmonitor_([0-9]+\.[0-9]+(?:\.[0-9]+)?)\.exe)/i);
+  if (!match) return null;
+  return {
+    url: `https://download.cpuid.com/hwmonitor/${match[1]}`,
+    version: match[2],
+    filename: match[1],
+  };
+}
+
+export function parseCoreTempDownload(
+  html: string
+): { url: string; version: string; filename: string } | null {
+  const match = html.match(/(Core-Temp-setup-v([0-9]+(?:\.[0-9]+)+)\.exe)/i);
+  if (!match) return null;
+  return {
+    url: `https://www.alcpu.com/CoreTemp/${match[1]}`,
+    version: match[2],
+    filename: match[1],
+  };
+}
+
+export function parseWizTreeDownload(
+  html: string
+): { url: string; version: string; filename: string } | null {
+  const match = html.match(/(wiztree_([0-9]+(?:_[0-9]+)+)_setup\.exe)/i);
+  if (!match) return null;
+  return {
+    url: `https://diskanalyzer.com/files/${match[1]}`,
+    version: match[2].replace(/_/g, "."),
+    filename: match[1],
+  };
+}
+
+export function parseIdmDownload(
+  html: string
+): { url: string; version: string; filename: string } | null {
+  const match = html.match(/(idman([0-9])([0-9]{2})build([0-9]+)\.exe)/i);
+  if (!match) return null;
+  return {
+    url: `https://mirror2.internetdownloadmanager.com/${match[1]}`,
+    version: `${match[2]}.${match[3]} Build ${match[4]}`,
+    filename: match[1],
+  };
+}
+
+export function pickLatestSemverName(names: string[]): string | null {
+  const valid = names.filter((n) => /^\d+(?:\.\d+)*$/.test(n.trim()));
+  if (valid.length === 0) return null;
+  valid.sort((a, b) => {
+    const pa = a.split(".").map((s) => Number(s));
+    const pb = b.split(".").map((s) => Number(s));
+    const len = Math.max(pa.length, pb.length);
+    for (let i = 0; i < len; i++) {
+      const diff = (pb[i] ?? 0) - (pa[i] ?? 0);
+      if (diff !== 0) return diff;
+    }
+    return 0;
+  });
+  return valid[0];
+}
+
+export function parseWingetInstallerYaml(
+  yaml: string
+): { url: string; sha256: string; filename: string } | null {
+  const blocks = yaml.split(/\r?\n(?=\s*-\s+)/);
+  const entries: Array<{ arch: string; url: string; sha256: string }> = [];
+
+  for (const block of blocks) {
+    const archMatch = block.match(/^\s*(?:-\s+)?Architecture:\s*(\S+)/im);
+    const urlMatch = block.match(/^\s*(?:-\s+)?InstallerUrl:\s*(https?:\/\/\S+)/im);
+    const shaMatch = block.match(/^\s*(?:-\s+)?InstallerSha256:\s*([a-f0-9]{64})/im);
+    if (urlMatch) {
+      entries.push({
+        arch: (archMatch?.[1] || "").toLowerCase(),
+        url: urlMatch[1].trim(),
+        sha256: (shaMatch?.[1] || "").toLowerCase(),
+      });
+    }
+  }
+
+  if (entries.length === 0) return null;
+  const picked = entries.find((e) => e.arch === "x64") || entries[0];
+  let filename = "setup.exe";
+  try {
+    const base = new URL(picked.url).pathname.split("/").pop();
+    if (base) filename = base;
+  } catch {
+    // Keep fallback filename
+  }
+
+  return {
+    url: picked.url,
+    sha256: picked.sha256,
+    filename,
+  };
 }
 
 function resolveContentLength(res: Response, fallback: number): number {
@@ -284,15 +506,18 @@ async function persistVendorSync(
     filename: string;
     fileSize: number;
     externalUrl: string;
+    sha256?: string;
   }
 ): Promise<ToolRow> {
   const nowIso = new Date().toISOString();
+  const nextSha = patch.sha256 !== undefined ? patch.sha256 : tool.sha256;
   await db
     .prepare(
       `UPDATE tools
        SET version = ?,
            filename = ?,
            file_size = ?,
+           sha256 = ?,
            external_url = ?,
            synced_at = ?,
            updated_at = datetime('now')
@@ -302,6 +527,7 @@ async function persistVendorSync(
       patch.version,
       patch.filename,
       patch.fileSize,
+      nextSha,
       patch.externalUrl,
       nowIso,
       tool.id
@@ -313,6 +539,7 @@ async function persistVendorSync(
     version: patch.version,
     filename: patch.filename,
     file_size: patch.fileSize,
+    sha256: nextSha,
     external_url: patch.externalUrl,
     synced_at: nowIso,
   };
@@ -320,7 +547,8 @@ async function persistVendorSync(
 
 export async function syncVendorTool(
   db: D1Database,
-  tool: ToolRow
+  tool: ToolRow,
+  githubToken?: string
 ): Promise<ToolRow> {
   const kind = detectVendorKind(tool);
   if (!kind || !tool.external_url) {
@@ -714,19 +942,273 @@ export async function syncVendorTool(
       });
     }
 
-    // techpowerup-gpuz | techpowerup-vmware
+    if (
+      kind === "winget-hwinfo" ||
+      kind === "winget-antigravity" ||
+      kind === "winget-foxit"
+    ) {
+      const pkgPath =
+        kind === "winget-hwinfo"
+          ? "r/REALiX/HWiNFO"
+          : kind === "winget-antigravity"
+            ? "g/Google/Antigravity"
+            : "f/Foxit/FoxitReader/Inno";
+      const ghHeaders: Record<string, string> = {
+        Accept: "application/vnd.github+json",
+        "User-Agent": "anubis-tool-hub",
+      };
+      if (githubToken) {
+        ghHeaders.Authorization = `Bearer ${githubToken}`;
+      }
+
+      const versRes = await timedFetch(
+        `https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/${pkgPath}`,
+        { headers: ghHeaders }
+      );
+      if (!versRes.ok) {
+        return tool;
+      }
+
+      const verItems = (await versRes.json()) as Array<{ name?: string }>;
+      const latestVer = pickLatestSemverName(
+        Array.isArray(verItems)
+          ? verItems.map((v) => v.name || "").filter(Boolean)
+          : []
+      );
+      if (!latestVer) {
+        return tool;
+      }
+
+      const dirRes = await timedFetch(
+        `https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/${pkgPath}/${encodeURIComponent(latestVer)}`,
+        { headers: ghHeaders }
+      );
+      if (!dirRes.ok) {
+        return tool;
+      }
+
+      const files = (await dirRes.json()) as Array<{ name?: string; url?: string }>;
+      const installerFile = Array.isArray(files)
+        ? files.find((f) => f.name?.endsWith(".installer.yaml"))
+        : undefined;
+      if (!installerFile?.name) {
+        return tool;
+      }
+
+      const yamlRes = await timedFetch(
+        `https://api.github.com/repos/microsoft/winget-pkgs/contents/manifests/${pkgPath}/${encodeURIComponent(latestVer)}/${encodeURIComponent(installerFile.name)}`,
+        {
+          headers: {
+            ...ghHeaders,
+            Accept: "application/vnd.github.raw",
+          },
+        }
+      );
+      if (!yamlRes.ok) {
+        return tool;
+      }
+
+      const parsed = parseWingetInstallerYaml(await yamlRes.text());
+      if (!parsed) {
+        return tool;
+      }
+
+      let fileSize = tool.file_size;
+      try {
+        const headRes = await timedFetch(parsed.url, {
+          method: "HEAD",
+          redirect: "follow",
+          headers: BROWSER_HEADERS,
+        });
+        if (headRes.ok) {
+          fileSize = resolveContentLength(headRes, tool.file_size);
+        }
+      } catch {
+        // Keep existing file_size when CDN rejects HEAD (e.g. Foxit CDN 403)
+      }
+
+      return persistVendorSync(db, tool, {
+        version: `v${latestVer}`,
+        filename: parsed.filename,
+        fileSize,
+        externalUrl: parsed.url,
+        sha256: parsed.sha256,
+      });
+    }
+
+    if (kind === "edge-msi") {
+      const apiRes = await timedFetch(
+        "https://edgeupdates.microsoft.com/api/products?view=enterprise",
+        { headers: FETCH_HEADERS }
+      );
+      if (!apiRes.ok) {
+        return tool;
+      }
+      const parsed = parseEdgeEnterpriseRelease(await apiRes.json());
+      if (!parsed) {
+        return tool;
+      }
+
+      return persistVendorSync(db, tool, {
+        version: `v${parsed.version}`,
+        filename: "MicrosoftEdgeEnterpriseX64.msi",
+        fileSize: parsed.fileSize || tool.file_size,
+        externalUrl: parsed.url,
+      });
+    }
+
+    if (kind === "edge-web") {
+      const [headRes, apiRes] = await Promise.allSettled([
+        timedFetch(currentUrl, {
+          method: "HEAD",
+          redirect: "follow",
+          headers: FETCH_HEADERS,
+        }),
+        timedFetch(
+          "https://edgeupdates.microsoft.com/api/products?view=enterprise",
+          { headers: FETCH_HEADERS }
+        ),
+      ]);
+      if (headRes.status !== "fulfilled" || !headRes.value.ok) {
+        return tool;
+      }
+
+      let version = tool.version;
+      if (apiRes.status === "fulfilled" && apiRes.value.ok) {
+        const parsed = parseEdgeEnterpriseRelease(await apiRes.value.json());
+        if (parsed) version = `v${parsed.version}`;
+      }
+
+      return persistVendorSync(db, tool, {
+        version,
+        filename: tool.filename || "MicrosoftEdgeSetup.exe",
+        fileSize: resolveContentLength(headRes.value, tool.file_size),
+        externalUrl: currentUrl,
+      });
+    }
+
+    if (kind === "vscode" || kind === "discord") {
+      const redirRes = await timedFetch(currentUrl, {
+        method: "HEAD",
+        redirect: "manual",
+        headers: FETCH_HEADERS,
+      });
+      const location = redirRes.headers.get("Location");
+      const parsed =
+        kind === "vscode"
+          ? parseVsCodeRedirect(location)
+          : parseDiscordRedirect(location);
+      if (!parsed || !location) {
+        return tool;
+      }
+
+      const headRes = await timedFetch(location, {
+        method: "HEAD",
+        redirect: "follow",
+        headers: FETCH_HEADERS,
+      });
+      if (!headRes.ok) {
+        return tool;
+      }
+
+      return persistVendorSync(db, tool, {
+        version: `v${parsed.version}`,
+        filename: parsed.filename,
+        fileSize: resolveContentLength(headRes, tool.file_size),
+        externalUrl: currentUrl,
+      });
+    }
+
+    if (
+      kind === "hwmonitor" ||
+      kind === "coretemp" ||
+      kind === "wiztree" ||
+      kind === "idm"
+    ) {
+      const pageUrl =
+        kind === "hwmonitor"
+          ? "https://www.cpuid.com/softwares/hwmonitor.html"
+          : kind === "coretemp"
+            ? "https://www.alcpu.com/CoreTemp/"
+            : kind === "wiztree"
+              ? "https://diskanalyzer.com/download"
+              : "https://www.internetdownloadmanager.com/download.html";
+      const pageRes = await timedFetch(pageUrl, { headers: BROWSER_HEADERS });
+      if (!pageRes.ok) {
+        return tool;
+      }
+
+      const html = await pageRes.text();
+      const parsed =
+        kind === "hwmonitor"
+          ? parseHwMonitorDownload(html)
+          : kind === "coretemp"
+            ? parseCoreTempDownload(html)
+            : kind === "wiztree"
+              ? parseWizTreeDownload(html)
+              : parseIdmDownload(html);
+      if (!parsed) {
+        return tool;
+      }
+
+      const headRes = await timedFetch(parsed.url, {
+        method: "HEAD",
+        redirect: "follow",
+        headers: BROWSER_HEADERS,
+      });
+      if (!headRes.ok) {
+        return tool;
+      }
+
+      return persistVendorSync(db, tool, {
+        version: `v${parsed.version}`,
+        filename: parsed.filename,
+        fileSize: resolveContentLength(headRes, tool.file_size),
+        externalUrl: parsed.url,
+      });
+    }
+
+    if (kind === "occt" || kind === "steam") {
+      const headRes = await timedFetch(currentUrl, {
+        method: "HEAD",
+        redirect: "follow",
+        headers: BROWSER_HEADERS,
+      });
+      if (!headRes.ok) {
+        return tool;
+      }
+
+      const version =
+        formatLastModifiedDate(headRes.headers.get("Last-Modified")) ||
+        tool.version ||
+        "latest";
+
+      return persistVendorSync(db, tool, {
+        version,
+        filename: tool.filename || (kind === "occt" ? "OCCT.exe" : "SteamSetup.exe"),
+        fileSize: resolveContentLength(headRes, tool.file_size),
+        externalUrl: currentUrl,
+      });
+    }
+
+    // techpowerup-gpuz | techpowerup-vmware | techpowerup-furmark
     const pageRes = await timedFetch(currentUrl, { headers: BROWSER_HEADERS });
     if (!pageRes.ok) {
       return tool;
     }
 
-    const app = kind === "techpowerup-gpuz" ? "gpuz" : "vmware";
+    const app =
+      kind === "techpowerup-gpuz"
+        ? "gpuz"
+        : kind === "techpowerup-furmark"
+          ? "furmark"
+          : "vmware";
     const ver = parseTechPowerUpVersion(await pageRes.text(), app);
     if (!ver) {
       return tool;
     }
 
-    const formattedVer = app === "gpuz" ? `v${ver}` : ver;
+    const formattedVer = app === "vmware" ? ver : `v${ver}`;
     return persistVendorSync(db, tool, {
       version: formattedVer,
       filename: tool.filename,
@@ -740,7 +1222,8 @@ export async function syncVendorTool(
 
 export async function ensureFreshVendorTool(
   db: D1Database,
-  tool: ToolRow
+  tool: ToolRow,
+  githubToken?: string
 ): Promise<ToolRow> {
   if (!isVendorAutoSyncTool(tool)) {
     return tool;
@@ -748,5 +1231,5 @@ export async function ensureFreshVendorTool(
   if (!isGithubSyncStale(tool.synced_at)) {
     return tool;
   }
-  return syncVendorTool(db, tool);
+  return syncVendorTool(db, tool, githubToken);
 }
