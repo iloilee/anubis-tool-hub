@@ -60,6 +60,14 @@ const TOOL_GROUPS: GroupSpec[] = [
     ],
   },
   {
+    key: "group:firefox",
+    groupTitle: "Mozilla Firefox",
+    variants: [
+      { slug: "firefox", tabLabel: "Mozilla Firefox", subLabel: "Offline" },
+      { slug: "firefox-web", tabLabel: "Mozilla Firefox", subLabel: "Web" },
+    ],
+  },
+  {
     key: "group:windows-cleanup",
     groupTitle: "Windows Cleanup",
     variants: [

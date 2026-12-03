@@ -38,7 +38,14 @@ function canManualSync(tool: AdminTool): boolean {
     tool.external_url.includes("files.coccoc.com/browser/") ||
     tool.external_url.includes("vault.bitwarden.com/download/") ||
     tool.external_url.includes("www.rarlab.com/rar/") ||
-    tool.external_url.includes("zalo.me/download/")
+    tool.external_url.includes("zalo.me/download/") ||
+    tool.external_url.includes("download.mozilla.org/") ||
+    tool.external_url.includes("www.unikey.org/assets/release/") ||
+    tool.external_url.includes("download.cpuid.com/cpu-z/") ||
+    tool.external_url.includes("sourceforge.net/projects/crystaldisk") ||
+    tool.external_url.includes("pkgs.tailscale.com/stable/") ||
+    tool.external_url.includes("download.virtualbox.org/virtualbox/") ||
+    tool.external_url.includes("www.techpowerup.com/download/")
   );
 }
 

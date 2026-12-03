@@ -21,7 +21,15 @@ import {
   parseAnyDeskWindowsVersion,
   parseBitwardenRedirect,
   parseChromeVersionHistory,
+  parseCpuZDownload,
+  parseFirefoxVersion,
+  parseSourceForgeLatestRedirect,
+  parseTailscaleVersion,
+  parseTechPowerUpVersion,
   parseUltraViewerDownload,
+  parseUniKeyDownload,
+  parseVirtualBoxVersion,
+  parseVirtualBoxWinExe,
   parseWinRarDownload,
   parseZaloRedirect,
 } from "../worker/lib/vendorSync";
@@ -549,9 +557,111 @@ describe("vendor auto-sync helpers", () => {
     expect(
       detectVendorKind({
         source_type: "external",
+        external_url:
+          "https://download.mozilla.org/?product=firefox-latest-ssl&os=win64&lang=vi",
+      })
+    ).toBe("firefox");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url:
+          "https://www.unikey.org/assets/release/unikey46RC2-230919-win64.zip",
+      })
+    ).toBe("unikey");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url: "https://download.cpuid.com/cpu-z/cpu-z_3.02-en.exe",
+      })
+    ).toBe("cpuz");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url:
+          "https://sourceforge.net/projects/crystaldiskmark/files/latest/download",
+      })
+    ).toBe("sourceforge-latest");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url: "https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe",
+      })
+    ).toBe("tailscale");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url:
+          "https://download.virtualbox.org/virtualbox/7.2.22/VirtualBox-7.2.22-175245-Win.exe",
+      })
+    ).toBe("virtualbox");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url: "https://www.techpowerup.com/download/techpowerup-gpu-z/",
+      })
+    ).toBe("techpowerup-gpuz");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url: "https://www.techpowerup.com/download/vmware-workstation-pro/",
+      })
+    ).toBe("techpowerup-vmware");
+    expect(
+      detectVendorKind({
+        source_type: "external",
         external_url: "https://evil.example.com/AnyDesk.exe",
       })
     ).toBeNull();
+  });
+
+  it("groups Mozilla Firefox Offline/Web cleanly and parses Firefox, UniKey, CPU-Z, SourceForge, Tailscale, VirtualBox, and TechPowerUp", () => {
+    const ffEntries = groupToolsForDisplay([
+      makePublicTool(27, "firefox", "Mozilla Firefox (Offline x64)", "v161.0.1"),
+      makePublicTool(28, "firefox-web", "Mozilla Firefox (Web Installer)", "v161.0.1"),
+    ]);
+    expect(ffEntries).toHaveLength(1);
+    expect(ffEntries[0].groupTitle).toBe("Mozilla Firefox");
+    expect(ffEntries[0].variants.map((v) => `${v.subLabel}:${v.tool.slug}`)).toEqual([
+      "Offline:firefox",
+      "Web:firefox-web",
+    ]);
+
+    expect(parseFirefoxVersion({ LATEST_FIREFOX_VERSION: "161.0.1" })).toBe("161.0.1");
+    expect(parseFirefoxVersion({ LATEST_FIREFOX_VERSION: "bad" })).toBeNull();
+
+    expect(
+      parseUniKeyDownload(
+        '<a href="https://www.unikey.org/assets/release/unikey46RC2-230919-win64.zip">DL</a>'
+      )
+    ).toEqual({
+      url: "https://www.unikey.org/assets/release/unikey46RC2-230919-win64.zip",
+      version: "4.6 RC2",
+      filename: "unikey46RC2-230919-win64.zip",
+    });
+
+    expect(parseCpuZDownload('<a href="/cpu-z_3.02-en.exe">Setup</a>')).toEqual({
+      url: "https://download.cpuid.com/cpu-z/cpu-z_3.02-en.exe",
+      version: "3.02",
+      filename: "cpu-z_3.02-en.exe",
+    });
+
+    expect(
+      parseSourceForgeLatestRedirect(
+        "https://downloads.sourceforge.net/project/crystaldiskmark/9.0.3/CrystalDiskMark9_0_3.zip?ts=abc"
+      )
+    ).toEqual({
+      version: "9.0.3",
+      filename: "CrystalDiskMark9_0_3.zip",
+    });
+
+    expect(parseTailscaleVersion({ ExesVersion: "1.106.3", Version: "1.106.3" })).toBe("1.106.3");
+    expect(parseVirtualBoxVersion("7.2.22\n")).toBe("7.2.22");
+    expect(
+      parseVirtualBoxWinExe('<a href="VirtualBox-7.2.22-175245-Win.exe">Win</a>')
+    ).toBe("VirtualBox-7.2.22-175245-Win.exe");
+
+    expect(parseTechPowerUpVersion("<h1>TechPowerUp GPU-Z v2.72.0</h1>", "gpuz")).toBe("2.72.0");
+    expect(parseTechPowerUpVersion("<h1>VMWare Workstation Pro 26H1u1</h1>", "vmware")).toBe("26H1u1");
   });
 
   it("parses Bitwarden, WinRAR EN/VI, Zalo, AnyDesk, UltraViewer, Chrome, and Last-Modified", () => {
