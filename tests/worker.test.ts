@@ -1,0 +1,539 @@
+import { describe, expect, it } from "vitest";
+import { StreamingSha256 } from "../src/lib/sha256";
+import {
+  constantTimeEqual,
+  createDownloadToken,
+  createSessionToken,
+  verifyDownloadToken,
+  verifySessionToken,
+} from "../worker/lib/auth";
+import { pickReleaseAsset } from "../worker/lib/github";
+import { groupToolsForDisplay } from "../src/lib/toolGroups";
+import type { PublicTool } from "../src/types";
+import {
+  detectWinBoxTrack,
+  parseSha256File,
+  parseWinBoxVersion,
+} from "../worker/lib/mikrotik";
+import {
+  detectVendorKind,
+  formatLastModifiedDate,
+  parseAnyDeskWindowsVersion,
+  parseChromeVersionHistory,
+  parseUltraViewerDownload,
+} from "../worker/lib/vendorSync";
+import {
+  buildRustDeskFilename,
+  buildRustDeskInstallScript,
+  buildRustDeskPinPromptScript,
+  getMasterInternalPin,
+  isToolProtected,
+} from "../worker/lib/rustdesk";
+import {
+  multipartCompleteSchema,
+  r2UploadKeySchema,
+  sanitizeFilename,
+  slugSchema,
+  toolInputSchema,
+} from "../worker/lib/validation";
+
+describe("validation helpers", () => {
+  it("accepts valid lowercase slugs and rejects reserved or invalid slugs", () => {
+    expect(slugSchema.safeParse("batchip").success).toBe(true);
+    expect(slugSchema.safeParse("rustdesk-client").success).toBe(true);
+
+    expect(slugSchema.safeParse("admin").success).toBe(false);
+    expect(slugSchema.safeParse("api").success).toBe(false);
+    expect(slugSchema.safeParse("d").success).toBe(false);
+    expect(slugSchema.safeParse("ps").success).toBe(false);
+    expect(slugSchema.safeParse("invalid/slug").success).toBe(false);
+    expect(slugSchema.safeParse("-leading").success).toBe(false);
+  });
+
+  it("validates external_url protocol strictly", () => {
+    const ok = toolInputSchema.safeParse({
+      slug: "nextcloud-pack",
+      name: "Pack",
+      source_type: "external",
+      external_url: "https://cloud.anubis.id.vn/s/demo/download",
+    });
+    expect(ok.success).toBe(true);
+
+    const bad = toolInputSchema.safeParse({
+      slug: "xss-pack",
+      name: "Bad",
+      source_type: "external",
+      external_url: "javascript:alert(1)",
+    });
+    expect(bad.success).toBe(false);
+  });
+
+  it("sanitizes filenames against traversal and unsafe characters", () => {
+    expect(sanitizeFilename("../../evil/BatchIP Server.exe")).toBe(
+      "BatchIP_Server.exe"
+    );
+    expect(sanitizeFilename('...bad"name\r\n.zip')).toBe("badname.zip");
+    expect(sanitizeFilename("")).toBe("download.bin");
+  });
+});
+
+describe("auth helpers", () => {
+  const secret = "a".repeat(64);
+
+  it("performs constant-time comparison accurately", async () => {
+    expect(await constantTimeEqual("anubis-demo", "anubis-demo")).toBe(true);
+    expect(await constantTimeEqual("anubis-demo", "anubis-nope")).toBe(false);
+    expect(await constantTimeEqual("short", "much-longer-password")).toBe(false);
+  });
+
+  it("signs, verifies, and rejects tampered or expired session tokens", async () => {
+    const now = 1_700_000_000_000;
+    const token = await createSessionToken(secret, now);
+    expect(await verifySessionToken(token, secret, now + 60_000)).toBe(true);
+
+    const [payload, sig] = token.split(".");
+    const tamperedSig = `${payload}.${sig.startsWith("A") ? "B" : "A"}${sig.slice(1)}`;
+    const tamperedPayload = `${payload.startsWith("A") ? "B" : "A"}${payload.slice(1)}.${sig}`;
+    expect(await verifySessionToken(tamperedSig, secret, now + 60_000)).toBe(false);
+    expect(await verifySessionToken(tamperedPayload, secret, now + 60_000)).toBe(false);
+    expect(await verifySessionToken(token, "wrong-secret", now + 60_000)).toBe(
+      false
+    );
+    expect(
+      await verifySessionToken(token, secret, now + 25 * 60 * 60 * 1000)
+    ).toBe(false);
+  });
+});
+
+describe("github release picker", () => {
+  it("matches asset pattern case-insensitively or falls back to first asset", () => {
+    const assets = [
+      {
+        name: "BatchIPServer-source.zip",
+        size: 50000,
+        browser_download_url: "https://example.com/source.zip",
+      },
+      {
+        name: "BatchIPServer.exe",
+        size: 132096,
+        browser_download_url: "https://example.com/BatchIPServer.exe",
+      },
+    ];
+
+    expect(pickReleaseAsset(assets, ".exe")?.name).toBe("BatchIPServer.exe");
+    expect(pickReleaseAsset(assets, ".msi")?.name).toBe(
+      "BatchIPServer-source.zip"
+    );
+    expect(pickReleaseAsset(assets, undefined)?.name).toBe(
+      "BatchIPServer-source.zip"
+    );
+    expect(pickReleaseAsset([], ".exe")).toBeNull();
+  });
+});
+
+async function webCryptoSha256Hex(bytes: Uint8Array): Promise<string> {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const digest = await crypto.subtle.digest("SHA-256", copy);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+describe("streaming sha256 & multipart validation", () => {
+  it("matches Web Crypto SHA-256 for empty, UTF-8, and unevenly chunked 200KB data", async () => {
+    const emptyHasher = new StreamingSha256();
+    expect(emptyHasher.digestHex()).toBe(
+      await webCryptoSha256Hex(new Uint8Array(0))
+    );
+
+    const textBytes = new TextEncoder().encode("tool.anubis.id.vn - Cobalt Ops");
+    const textHasher = new StreamingSha256();
+    textHasher.update(textBytes);
+    expect(textHasher.digestHex()).toBe(await webCryptoSha256Hex(textBytes));
+
+    const large = new Uint8Array(200 * 1024);
+    for (let i = 0; i < large.length; i++) {
+      large[i] = (i * 31 + 7) & 0xff;
+    }
+
+    const chunkHasher = new StreamingSha256();
+    const sizes = [13, 64, 65537];
+    let offset = 0;
+    let step = 0;
+    while (offset < large.length) {
+      const size = step < sizes.length ? sizes[step] : large.length - offset;
+      chunkHasher.update(large.subarray(offset, offset + size));
+      offset += size;
+      step++;
+    }
+
+    expect(chunkHasher.digestHex()).toBe(await webCryptoSha256Hex(large));
+  });
+
+  it("validates server-generated R2 keys and multipart complete payloads", () => {
+    const validKey =
+      "uploads/123e4567-e89b-12d3-a456-426614174000/VMware-Workstation.exe";
+    expect(r2UploadKeySchema.safeParse(validKey).success).toBe(true);
+    expect(
+      r2UploadKeySchema.safeParse("uploads/../secret/file.exe").success
+    ).toBe(false);
+    expect(r2UploadKeySchema.safeParse("other/folder/file.exe").success).toBe(
+      false
+    );
+
+    expect(
+      multipartCompleteSchema.safeParse({
+        r2_key: validKey,
+        upload_id: "upload-abc-123",
+        filename: "VMware-Workstation.exe",
+        file_size: 280609368,
+        sha256: "a".repeat(64),
+        parts: [{ partNumber: 1, etag: '"etag-1"' }],
+      }).success
+    ).toBe(true);
+
+    expect(
+      multipartCompleteSchema.safeParse({
+        r2_key: validKey,
+        upload_id: "upload-abc-123",
+        filename: "VMware-Workstation.exe",
+        file_size: 280609368,
+        sha256: "not-hex",
+        parts: [{ partNumber: 1, etag: '"etag-1"' }],
+      }).success
+    ).toBe(false);
+
+    expect(
+      multipartCompleteSchema.safeParse({
+        r2_key: validKey,
+        upload_id: "upload-abc-123",
+        filename: "VMware-Workstation.exe",
+        file_size: 280609368,
+        sha256: "",
+        parts: [],
+      }).success
+    ).toBe(false);
+  });
+});
+
+describe("rustdesk self-host helpers", () => {
+  it("builds safe rustdesk-host,key filenames preserving = and +", () => {
+    expect(
+      buildRustDeskFilename(
+        "rustdesk.anubis.id.vn",
+        "F7aZG0vjJyC2o9wzPEIbIByM98rtEi352HJMPerMR3g="
+      )
+    ).toBe(
+      "rustdesk-host=rustdesk.anubis.id.vn,key=F7aZG0vjJyC2o9wzPEIbIByM98rtEi352HJMPerMR3g=.exe"
+    );
+
+    expect(buildRustDeskFilename("rd.ex/ample.com", "abc+/123\"=\r\n")).toBe(
+      "rustdesk-host=rd.example.com,key=abc+123=.exe"
+    );
+    expect(() => buildRustDeskFilename("///", "key=")).toThrow();
+  });
+
+  it("protects tools flagged is_internal=1 using INTERNAL_PIN with RUSTDESK_PIN fallback", () => {
+    const masterEnv = { INTERNAL_PIN: "244497" };
+    expect(getMasterInternalPin(masterEnv)).toBe("244497");
+    expect(isToolProtected({ is_internal: 1 }, masterEnv)).toBe(true);
+    expect(isToolProtected({ is_internal: 0 }, masterEnv)).toBe(false);
+
+    const fallbackEnv = { RUSTDESK_PIN: "123456" };
+    expect(getMasterInternalPin(fallbackEnv)).toBe("123456");
+    expect(isToolProtected({ is_internal: 1 }, fallbackEnv)).toBe(true);
+
+    expect(isToolProtected({ is_internal: 1 }, { INTERNAL_PIN: "" })).toBe(false);
+
+    const parsedInternal = toolInputSchema.safeParse({
+      slug: "internal-app",
+      name: "Internal App",
+      source_type: "r2",
+      r2_key: "uploads/123e4567-e89b-12d3-a456-426614174000/app.zip",
+      is_internal: true,
+    });
+    expect(parsedInternal.success).toBe(true);
+    if (parsedInternal.success) {
+      expect(parsedInternal.data.is_internal).toBe(true);
+    }
+  });
+
+  it("generates secret-free PIN prompt and silent-install scripts", () => {
+    const promptScript = buildRustDeskPinPromptScript(
+      "https://tool.anubis.id.vn",
+      "rustdesk"
+    );
+    expect(promptScript).toContain("Read-Host");
+    expect(promptScript).toContain("-AsSecureString");
+    expect(promptScript).toContain("X-Tool-Pin");
+    expect(promptScript).not.toContain("rustdesk.anubis.id.vn");
+    expect(promptScript).not.toContain("F7aZG0vjJyC2o9wzPEIbIByM98rtEi352HJMPerMR3g=");
+
+    const installScript = buildRustDeskInstallScript(
+      "https://github.com/rustdesk/rustdesk/releases/download/1.5.3/rustdesk-1.5.3-x86_64.exe",
+      "rustdesk-host=rustdesk.anubis.id.vn,key=TEST=.exe",
+      "1.5.3"
+    );
+    expect(installScript).toContain("--silent-install");
+    expect(installScript).toContain("-Verb RunAs");
+    expect(installScript).toContain("finally");
+    expect(installScript).toContain("Remove-Item -Path $installer");
+  });
+
+  it("signs and verifies short-lived download tokens scoped by slug", async () => {
+    const secret = "b".repeat(64);
+    const now = 1_700_000_000_000;
+    const token = await createDownloadToken("rustdesk", secret, now);
+
+    expect(await verifyDownloadToken(token, "rustdesk", secret, now + 30_000)).toBe(true);
+    expect(await verifyDownloadToken(token, "ngc", secret, now + 30_000)).toBe(false);
+    expect(await verifyDownloadToken(token, "rustdesk", "wrong", now + 30_000)).toBe(false);
+    expect(await verifyDownloadToken(token, "rustdesk", secret, now + 125_000)).toBe(false);
+
+    const [p, s] = token.split(".");
+    const tampered = `${p}.${s.startsWith("A") ? "B" : "A"}${s.slice(1)}`;
+    expect(await verifyDownloadToken(tampered, "rustdesk", secret, now + 30_000)).toBe(false);
+  });
+});
+
+describe("mikrotik winbox auto-sync helpers", () => {
+  it("detects WinBox 4 and WinBox 3 tracks strictly from official URLs", () => {
+    expect(
+      detectWinBoxTrack({
+        source_type: "external",
+        external_url:
+          "https://download.mikrotik.com/routeros/winbox/4.5/WinBox_Windows.zip",
+      })
+    ).toEqual({ major: 4, filename: "WinBox_Windows.zip" });
+
+    expect(
+      detectWinBoxTrack({
+        source_type: "external",
+        external_url:
+          "https://download.mikrotik.com/routeros/winbox/3.43/winbox64.exe",
+      })
+    ).toEqual({ major: 3, filename: "winbox64.exe" });
+
+    expect(
+      detectWinBoxTrack({
+        source_type: "external",
+        external_url: "https://example.com/WinBox_Windows.zip",
+      })
+    ).toBeNull();
+    expect(
+      detectWinBoxTrack({
+        source_type: "github_release",
+        external_url:
+          "https://download.mikrotik.com/routeros/winbox/4.5/WinBox_Windows.zip",
+      })
+    ).toBeNull();
+  });
+
+  it("parses LATEST.4 / LATEST.3 version strings and .sha256 files cleanly", () => {
+    expect(parseWinBoxVersion(" 4.5 \n", 4)).toBe("4.5");
+    expect(parseWinBoxVersion("4.5.1", 4)).toBe("4.5.1");
+    expect(parseWinBoxVersion("3.43", 4)).toBeNull();
+    expect(parseWinBoxVersion("3.43\r\n", 3)).toBe("3.43");
+    expect(parseWinBoxVersion("<html>bad</html>", 3)).toBeNull();
+
+    expect(
+      parseSha256File(
+        "C98C23F4D7E9E3C68264A79967E59EDE8DEFC86E4C7AF3C7EAE05D071EA867FD  WinBox_Windows.zip\n"
+      )
+    ).toBe("c98c23f4d7e9e3c68264a79967e59ede8defc86e4c7af3c7eae05d071ea867fd");
+    expect(parseSha256File("invalid checksum")).toBe("");
+  });
+});
+
+function makePublicTool(
+  id: number,
+  slug: string,
+  name: string,
+  version: string,
+  requiresPin = false
+): PublicTool {
+  return {
+    id,
+    slug,
+    name,
+    description: `${name} desc`,
+    category: "network",
+    source_type: "external",
+    github_repo: null,
+    release_page_url: null,
+    version,
+    filename: `${slug}.exe`,
+    file_size: 1024,
+    sha256: "",
+    downloads: 0,
+    synced_at: null,
+    updated_at: "2026-12-03T00:00:00Z",
+    requires_pin: requiresPin,
+  };
+}
+
+describe("frontend tool grouping", () => {
+  it("groups winbox and windows-cleanup pairs in order while leaving single matches ungrouped", () => {
+    const tools: PublicTool[] = [
+      makePublicTool(1, "batchip", "BatchIPServer", "v1.1"),
+      makePublicTool(11, "winbox", "MikroTik WinBox 4", "v4.5"),
+      makePublicTool(12, "winbox3", "MikroTik WinBox 3 (Classic)", "v3.43"),
+      makePublicTool(8, "windows-cleanup", "Windows Cleanup (Win 10/11)", "v2.0.0", true),
+      makePublicTool(9, "xoaracw7", "Xóa Rác Windows 7", "v1.0.0", true),
+    ];
+
+    const entries = groupToolsForDisplay(tools);
+    expect(entries).toHaveLength(3);
+
+    expect(entries[0].groupTitle).toBeUndefined();
+    expect(entries[0].variants.map((v) => v.tool.slug)).toEqual(["batchip"]);
+
+    expect(entries[1].groupTitle).toBe("MikroTik WinBox");
+    expect(entries[1].variants.map((v) => `${v.tabLabel}:${v.tool.slug}`)).toEqual([
+      "WinBox 4:winbox",
+      "WinBox 3:winbox3",
+    ]);
+
+    expect(entries[2].groupTitle).toBe("Windows Cleanup");
+    expect(entries[2].variants.map((v) => `${v.tabLabel}:${v.tool.slug}`)).toEqual([
+      "Win 10/11:windows-cleanup",
+      "Win 7:xoaracw7",
+    ]);
+
+    const filteredSingle = groupToolsForDisplay([tools[2], tools[4]]);
+    expect(filteredSingle).toHaveLength(2);
+    expect(filteredSingle[0].groupTitle).toBeUndefined();
+    expect(filteredSingle[0].variants[0].tool.slug).toBe("winbox3");
+    expect(filteredSingle[1].groupTitle).toBeUndefined();
+    expect(filteredSingle[1].variants[0].tool.slug).toBe("xoaracw7");
+  });
+
+  it("groups Remote Support and splits Chrome, CocCoc, Brave into 3 separate cards with Offline/Web", () => {
+    const tools: PublicTool[] = [
+      makePublicTool(13, "anydesk", "AnyDesk", "v9.8.4"),
+      makePublicTool(14, "ultraviewer", "UltraViewer", "v6.6.133"),
+      makePublicTool(15, "chrome", "Google Chrome (Offline)", "v159.0.8154.59"),
+      makePublicTool(16, "chrome-web", "Google Chrome (Web)", "v159.0.8154.59"),
+      makePublicTool(17, "coccoc", "Cốc Cốc (Offline)", "2026-05-22"),
+      makePublicTool(18, "coccoc-web", "Cốc Cốc (Web)", "latest"),
+      makePublicTool(19, "brave", "Brave Browser (Offline)", "v1.100.62"),
+      makePublicTool(20, "brave-web", "Brave Browser (Web)", "v1.100.62"),
+    ];
+
+    const entries = groupToolsForDisplay(tools);
+    expect(entries).toHaveLength(4);
+
+    expect(entries[0].groupTitle).toBe("Remote Support");
+    expect(entries[0].variants.map((v) => `${v.tabLabel}:${v.tool.slug}`)).toEqual([
+      "AnyDesk:anydesk",
+      "UltraViewer:ultraviewer",
+    ]);
+
+    expect(entries[1].groupTitle).toBe("Google Chrome");
+    expect(entries[1].variants.map((v) => `${v.subLabel}:${v.tool.slug}`)).toEqual([
+      "Offline:chrome",
+      "Web:chrome-web",
+    ]);
+
+    expect(entries[2].groupTitle).toBe("Cốc Cốc");
+    expect(entries[2].variants.map((v) => `${v.subLabel}:${v.tool.slug}`)).toEqual([
+      "Offline:coccoc",
+      "Web:coccoc-web",
+    ]);
+
+    expect(entries[3].groupTitle).toBe("Brave Browser");
+    expect(entries[3].variants.map((v) => `${v.subLabel}:${v.tool.slug}`)).toEqual([
+      "Offline:brave",
+      "Web:brave-web",
+    ]);
+
+    expect(
+      toolInputSchema.safeParse({
+        slug: "firefox",
+        name: "Firefox",
+        category: "browsers",
+        source_type: "external",
+        external_url: "https://example.com/firefox.exe",
+      }).success
+    ).toBe(true);
+  });
+});
+
+describe("vendor auto-sync helpers", () => {
+  it("detects vendor kinds strictly by source_type and official URLs", () => {
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url: "https://download.anydesk.com/AnyDesk.exe",
+      })
+    ).toBe("anydesk");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url: "https://dl2.ultraviewer.net/UltraViewer_setup_6.6.133_vi.exe",
+      })
+    ).toBe("ultraviewer");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url:
+          "https://dl.google.com/chrome/install/ChromeStandaloneSetup64.exe",
+      })
+    ).toBe("chrome");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url:
+          "https://dl.google.com/tag/s/defaultbrowser/update2/installers/ChromeSetup.exe",
+      })
+    ).toBe("chrome");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url: "https://files.coccoc.com/browser/coccoc_standalone_vi.exe",
+      })
+    ).toBe("coccoc");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url: "https://files.coccoc.com/browser/coccoc_vi.exe",
+      })
+    ).toBe("coccoc");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url: "https://evil.example.com/AnyDesk.exe",
+      })
+    ).toBeNull();
+  });
+
+  it("parses AnyDesk changelog, UltraViewer HTML, Chrome API, and Last-Modified headers", () => {
+    expect(
+      parseAnyDeskWindowsVersion("19.11.2026 - 8.1.1 (Linux)\n25.11.2026 - 9.8.4 (Windows)")
+    ).toBe("9.8.4");
+    expect(parseAnyDeskWindowsVersion("No windows entry")).toBeNull();
+
+    expect(
+      parseUltraViewerDownload(
+        '<a href="https://dl2.ultraviewer.net/UltraViewer_setup_6.6.133_vi.exe">Download</a>'
+      )
+    ).toEqual({
+      url: "https://dl2.ultraviewer.net/UltraViewer_setup_6.6.133_vi.exe",
+      version: "6.6.133",
+      filename: "UltraViewer_setup_6.6.133_vi.exe",
+    });
+
+    expect(
+      parseChromeVersionHistory({
+        versions: [{ version: "159.0.8154.59" }],
+      })
+    ).toBe("159.0.8154.59");
+    expect(parseChromeVersionHistory({ versions: [{ version: "bad" }] })).toBeNull();
+
+    expect(formatLastModifiedDate("Fri, 22 May 2026 16:00:30 GMT")).toBe(
+      "2026-05-22"
+    );
+    expect(formatLastModifiedDate(null)).toBeNull();
+  });
+});

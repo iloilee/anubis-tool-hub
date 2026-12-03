@@ -1,0 +1,5 @@
+# Local Wrangler secrets (copy to .dev.vars and change before production)
+ADMIN_PASSWORD=change-this-admin-password
+SESSION_SECRET=replace-with-64-hex-characters
+# Optional GitHub token to raise API rate limit
+# GITHUB_TOKEN=

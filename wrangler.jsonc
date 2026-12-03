@@ -1,0 +1,43 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "anubis-tool-hub",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "routes": [
+    { "pattern": "tool.anubis.id.vn", "custom_domain": true }
+  ],
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "anubis-tool-hub-db",
+      "database_id": "7eba5480-14b5-4824-a740-09ed32931684",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "FILES",
+      "bucket_name": "anubis-tool-hub-files"
+    }
+  ],
+  "routes": [
+    {
+      "pattern": "tool.anubis.id.vn",
+      "custom_domain": true
+    }
+  ],
+  "vars": {
+    "APP_DOMAIN": "tool.anubis.id.vn"
+  }
+}
