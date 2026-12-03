@@ -173,6 +173,18 @@ export function HomePage({
 
   const totalDownloads = tools.reduce((sum, t) => sum + (t.downloads || 0), 0);
 
+  const allDisplayEntries = groupToolsForDisplay(tools);
+  const categoryCounts: Record<"all" | ToolCategory, number> = {
+    all: allDisplayEntries.length,
+    network: groupToolsForDisplay(tools.filter((t) => t.category === "network")).length,
+    remote: groupToolsForDisplay(tools.filter((t) => t.category === "remote")).length,
+    cybercafe: groupToolsForDisplay(tools.filter((t) => t.category === "cybercafe")).length,
+    hardware: groupToolsForDisplay(tools.filter((t) => t.category === "hardware")).length,
+    windows: groupToolsForDisplay(tools.filter((t) => t.category === "windows")).length,
+    browsers: groupToolsForDisplay(tools.filter((t) => t.category === "browsers")).length,
+    scripts: groupToolsForDisplay(tools.filter((t) => t.category === "scripts")).length,
+  };
+
   const displayEntries = groupToolsForDisplay(filteredTools);
 
   return (
@@ -262,14 +274,14 @@ export function HomePage({
               Edge Online
             </span>
             <span className="text-[var(--border-strong)]">·</span>
-            <span>{tools.length} tools</span>
+            <span>{allDisplayEntries.length} tools</span>
             <span className="text-[var(--border-strong)]">·</span>
             <span>{totalDownloads} lượt tải</span>
           </div>
         </section>
 
         {/* Underline Category Filter Tabs */}
-        <div className="flex flex-col gap-2 border-b border-[var(--border)] lg:flex-row lg:items-center lg:justify-between">
+        <div className="border-b border-[var(--border)]">
           <nav
             aria-label="Danh mục tool"
             className="-mb-px flex items-center gap-1 overflow-x-auto"
@@ -288,17 +300,15 @@ export function HomePage({
                         : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                     }`}
                   >
-                    {CATEGORY_LABELS[cat]}
+                    <span>{CATEGORY_LABELS[cat]}</span>
+                    <span className="ml-1 font-mono text-[11px] tabular-nums opacity-75">
+                      ({categoryCounts[cat]})
+                    </span>
                   </button>
                 );
               }
             )}
           </nav>
-
-          <div className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap pb-2 font-mono text-[11px] text-[var(--text-muted)] lg:inline-flex">
-            <Terminal className="h-3.5 w-3.5 text-[var(--accent)]" />
-            <span>Tải nhanh: {displayHost}/batchip</span>
-          </div>
         </div>
 
         {/* Tool Registry List */}
