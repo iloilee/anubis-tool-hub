@@ -20,19 +20,19 @@ interface GroupSpec {
 
 const TOOL_GROUPS: GroupSpec[] = [
   {
-    key: "group:remote-support",
-    groupTitle: "Remote Support",
-    variants: [
-      { slug: "anydesk", tabLabel: "AnyDesk" },
-      { slug: "ultraviewer", tabLabel: "UltraViewer" },
-    ],
-  },
-  {
     key: "group:winbox",
     groupTitle: "MikroTik WinBox",
     variants: [
       { slug: "winbox", tabLabel: "WinBox 4" },
       { slug: "winbox3", tabLabel: "WinBox 3" },
+    ],
+  },
+  {
+    key: "group:winrar",
+    groupTitle: "WinRAR (x64)",
+    variants: [
+      { slug: "winrar", tabLabel: "WinRAR (x64)", subLabel: "EN" },
+      { slug: "winrar-vn", tabLabel: "WinRAR (x64)", subLabel: "VI" },
     ],
   },
   {

@@ -2,6 +2,7 @@ export type SourceType = "github_release" | "r2" | "external";
 
 export type ToolCategory =
   | "network"
+  | "remote"
   | "cybercafe"
   | "hardware"
   | "windows"
@@ -41,7 +42,8 @@ export interface AdminTool extends Omit<PublicTool, "is_internal"> {
 
 export const CATEGORY_LABELS: Record<"all" | ToolCategory, string> = {
   all: "Tất cả",
-  network: "Network & Remote",
+  network: "Network",
+  remote: "Remote",
   cybercafe: "Cyber Cafe",
   hardware: "Hardware & Test",
   windows: "Windows",

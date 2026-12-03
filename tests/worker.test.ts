@@ -19,8 +19,11 @@ import {
   detectVendorKind,
   formatLastModifiedDate,
   parseAnyDeskWindowsVersion,
+  parseBitwardenRedirect,
   parseChromeVersionHistory,
   parseUltraViewerDownload,
+  parseWinRarDownload,
+  parseZaloRedirect,
 } from "../worker/lib/vendorSync";
 import {
   buildRustDeskFilename,
@@ -409,10 +412,12 @@ describe("frontend tool grouping", () => {
     expect(filteredSingle[1].variants[0].tool.slug).toBe("xoaracw7");
   });
 
-  it("groups Remote Support and splits Chrome, CocCoc, Brave into 3 separate cards with Offline/Web", () => {
+  it("keeps AnyDesk & UltraViewer separate and groups WinRAR EN/VI plus 3 browsers", () => {
     const tools: PublicTool[] = [
       makePublicTool(13, "anydesk", "AnyDesk", "v9.8.4"),
       makePublicTool(14, "ultraviewer", "UltraViewer", "v6.6.133"),
+      makePublicTool(21, "winrar", "WinRAR (x64 EN)", "v7.23"),
+      makePublicTool(22, "winrar-vn", "WinRAR (x64 VI)", "v7.23"),
       makePublicTool(15, "chrome", "Google Chrome (Offline)", "v159.0.8154.59"),
       makePublicTool(16, "chrome-web", "Google Chrome (Web)", "v159.0.8154.59"),
       makePublicTool(17, "coccoc", "Cốc Cốc (Offline)", "2026-05-22"),
@@ -422,28 +427,34 @@ describe("frontend tool grouping", () => {
     ];
 
     const entries = groupToolsForDisplay(tools);
-    expect(entries).toHaveLength(4);
+    expect(entries).toHaveLength(6);
 
-    expect(entries[0].groupTitle).toBe("Remote Support");
-    expect(entries[0].variants.map((v) => `${v.tabLabel}:${v.tool.slug}`)).toEqual([
-      "AnyDesk:anydesk",
-      "UltraViewer:ultraviewer",
+    expect(entries[0].groupTitle).toBeUndefined();
+    expect(entries[0].variants.map((v) => v.tool.slug)).toEqual(["anydesk"]);
+
+    expect(entries[1].groupTitle).toBeUndefined();
+    expect(entries[1].variants.map((v) => v.tool.slug)).toEqual(["ultraviewer"]);
+
+    expect(entries[2].groupTitle).toBe("WinRAR (x64)");
+    expect(entries[2].variants.map((v) => `${v.subLabel}:${v.tool.slug}`)).toEqual([
+      "EN:winrar",
+      "VI:winrar-vn",
     ]);
 
-    expect(entries[1].groupTitle).toBe("Google Chrome");
-    expect(entries[1].variants.map((v) => `${v.subLabel}:${v.tool.slug}`)).toEqual([
+    expect(entries[3].groupTitle).toBe("Google Chrome");
+    expect(entries[3].variants.map((v) => `${v.subLabel}:${v.tool.slug}`)).toEqual([
       "Offline:chrome",
       "Web:chrome-web",
     ]);
 
-    expect(entries[2].groupTitle).toBe("Cốc Cốc");
-    expect(entries[2].variants.map((v) => `${v.subLabel}:${v.tool.slug}`)).toEqual([
+    expect(entries[4].groupTitle).toBe("Cốc Cốc");
+    expect(entries[4].variants.map((v) => `${v.subLabel}:${v.tool.slug}`)).toEqual([
       "Offline:coccoc",
       "Web:coccoc-web",
     ]);
 
-    expect(entries[3].groupTitle).toBe("Brave Browser");
-    expect(entries[3].variants.map((v) => `${v.subLabel}:${v.tool.slug}`)).toEqual([
+    expect(entries[5].groupTitle).toBe("Brave Browser");
+    expect(entries[5].variants.map((v) => `${v.subLabel}:${v.tool.slug}`)).toEqual([
       "Offline:brave",
       "Web:brave-web",
     ]);
@@ -455,6 +466,16 @@ describe("frontend tool grouping", () => {
         category: "browsers",
         source_type: "external",
         external_url: "https://example.com/firefox.exe",
+      }).success
+    ).toBe(true);
+
+    expect(
+      toolInputSchema.safeParse({
+        slug: "rustdesk-test",
+        name: "RustDesk Test",
+        category: "remote",
+        source_type: "external",
+        external_url: "https://example.com/rd.exe",
       }).success
     ).toBe(true);
   });
@@ -503,12 +524,68 @@ describe("vendor auto-sync helpers", () => {
     expect(
       detectVendorKind({
         source_type: "external",
+        external_url:
+          "https://vault.bitwarden.com/download/?app=desktop&platform=windows",
+      })
+    ).toBe("bitwarden");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url: "https://www.rarlab.com/rar/winrar-x64-723.exe",
+      })
+    ).toBe("winrar-en");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url: "https://www.rarlab.com/rar/winrar-x64-723vn.exe",
+      })
+    ).toBe("winrar-vn");
+    expect(
+      detectVendorKind({
+        source_type: "external",
+        external_url: "https://zalo.me/download/zalo-pc",
+      })
+    ).toBe("zalo");
+    expect(
+      detectVendorKind({
+        source_type: "external",
         external_url: "https://evil.example.com/AnyDesk.exe",
       })
     ).toBeNull();
   });
 
-  it("parses AnyDesk changelog, UltraViewer HTML, Chrome API, and Last-Modified headers", () => {
+  it("parses Bitwarden, WinRAR EN/VI, Zalo, AnyDesk, UltraViewer, Chrome, and Last-Modified", () => {
+    expect(
+      parseBitwardenRedirect(
+        "https://github.com/bitwarden/clients/releases/download/desktop-v2026.11.0/bit-Bitwarden-Installer-2026.11.0.exe"
+      )
+    ).toEqual({
+      version: "2026.11.0",
+      filename: "bit-Bitwarden-Installer-2026.11.0.exe",
+    });
+    expect(parseBitwardenRedirect(null)).toBeNull();
+
+    const rarHtml =
+      '<a href="/rar/winrar-x64-723.exe">EN</a> <a href="/rar/winrar-x64-723vn.exe">VI</a>';
+    expect(parseWinRarDownload(rarHtml, "en")).toEqual({
+      url: "https://www.rarlab.com/rar/winrar-x64-723.exe",
+      version: "7.23",
+      filename: "winrar-x64-723.exe",
+    });
+    expect(parseWinRarDownload(rarHtml, "vn")).toEqual({
+      url: "https://www.rarlab.com/rar/winrar-x64-723vn.exe",
+      version: "7.23",
+      filename: "winrar-x64-723vn.exe",
+    });
+
+    expect(
+      parseZaloRedirect("https://res-download-pc.zadn.vn/win/ZaloSetup-26.11.12.exe")
+    ).toEqual({
+      version: "26.11.12",
+      filename: "ZaloSetup-26.11.12.exe",
+    });
+    expect(parseZaloRedirect("https://zalo.me/pc")).toBeNull();
+
     expect(
       parseAnyDeskWindowsVersion("19.11.2026 - 8.1.1 (Linux)\n25.11.2026 - 9.8.4 (Windows)")
     ).toBe("9.8.4");

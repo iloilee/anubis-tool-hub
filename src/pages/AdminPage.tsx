@@ -35,7 +35,10 @@ function canManualSync(tool: AdminTool): boolean {
     tool.external_url.includes("download.anydesk.com/") ||
     tool.external_url.includes("ultraviewer.net/") ||
     tool.external_url.includes("dl.google.com/") ||
-    tool.external_url.includes("files.coccoc.com/browser/")
+    tool.external_url.includes("files.coccoc.com/browser/") ||
+    tool.external_url.includes("vault.bitwarden.com/download/") ||
+    tool.external_url.includes("www.rarlab.com/rar/") ||
+    tool.external_url.includes("zalo.me/download/")
   );
 }
 

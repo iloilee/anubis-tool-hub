@@ -12,6 +12,7 @@ export const RESERVED_ROOT_PATHS = new Set([
 
 export const CATEGORIES = [
   "network",
+  "remote",
   "cybercafe",
   "hardware",
   "windows",

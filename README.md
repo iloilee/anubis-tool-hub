@@ -11,14 +11,14 @@ Kho tải nhanh công cụ kỹ thuật, tiện ích Windows, trình duyệt và
 - **Short-link tải thẳng**: `https://tool.anubis.id.vn/<slug>` (hoặc `/d/<slug>`).
 - **Lệnh Terminal 1 dòng**: hỗ trợ cả `curl.exe` và PowerShell `irm "https://tool.anubis.id.vn/ps/<slug>" | iex` (tự kiểm tra SHA-256 khi có).
 - **Auto-Sync đa nguồn (chu kỳ 15 phút)**:
-  - **GitHub Releases**: tự đồng bộ bản mới nhất từ repo GitHub (`BatchIPServer`, `Brave`, `RustDesk`, `NGC`, các script `.bat`...).
-  - **Vendor Auto-Sync** (`worker/lib/vendorSync.ts` & `worker/lib/mikrotik.ts`): tự đồng bộ bản mới nhất + dung lượng/SHA-256 từ trang chủ **MikroTik WinBox (4 & 3)**, **AnyDesk**, **UltraViewer**, **Google Chrome**, **Cốc Cốc**.
+  - **GitHub Releases**: tự đồng bộ bản mới nhất từ repo GitHub (`BatchIPServer`, `Brave`, `7-Zip`, `ShareX`, `RustDesk`, `NGC`, các script `.bat`...).
+  - **Vendor Auto-Sync** (`worker/lib/vendorSync.ts` & `worker/lib/mikrotik.ts`): tự đồng bộ bản mới nhất + dung lượng/SHA-256 từ trang chủ **MikroTik WinBox (4 & 3)**, **AnyDesk**, **UltraViewer**, **Google Chrome**, **Cốc Cốc**, **WinRAR**, **Bitwarden**, **Zalo PC**.
 - **R2 CDN & Multipart Upload**: upload trực tiếp file lớn (tối đa 2 GB) trong `/admin` với thanh tiến độ `%` và tự tính SHA-256 trên trình duyệt.
 - **Bảo vệ Tool nội bộ bằng mã PIN 6 số tổng (`INTERNAL_PIN`)**:
   - Cờ `is_internal` quản lý trực tiếp trong `/admin`.
   - Xác thực constant-time + giới hạn thử sai theo IP (8 lần / 15 phút) + token tải xuống ký HMAC có hạn 120 giây.
   - Hỗ trợ stream bộ cài **RustDesk Self-Host** chính chủ tự gắn cấu hình `host + key` từ Worker Secrets và cài đặt im lặng qua PowerShell (`--silent-install`).
-- **Giao diện Cobalt Ops (Sáng / Tối)**: lọc nhanh theo danh mục (`Network & Remote`, `Cyber Cafe`, `Hardware & Test`, `Windows`, `Browsers`, `Scripts & Dev`), tìm kiếm tức thì (`/`) và gộp thẻ chuyển tab gọn nhẹ.
+- **Giao diện Cobalt Ops (Sáng / Tối)**: lọc nhanh theo danh mục (`Network`, `Remote`, `Cyber Cafe`, `Hardware & Test`, `Windows`, `Browsers`, `Scripts & Dev`), tìm kiếm tức thì (`/`) và gộp thẻ chuyển tab gọn nhẹ.
 
 ---
 

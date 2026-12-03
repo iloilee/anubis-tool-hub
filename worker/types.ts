@@ -2,6 +2,7 @@ export type SourceType = "github_release" | "r2" | "external";
 
 export type ToolCategory =
   | "network"
+  | "remote"
   | "cybercafe"
   | "hardware"
   | "windows"
