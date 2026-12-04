@@ -69,14 +69,24 @@ export function formatBytes(bytes: number): string {
   return `${value >= 100 || idx === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[idx]}`;
 }
 
-export function formatRelativeTime(iso: string | null): string {
-  if (!iso) return "Chưa đồng bộ";
+export function formatRelativeTime(
+  iso: string | null,
+  lang: "vi" | "en" = "vi"
+): string {
+  if (!iso) return lang === "en" ? "Not synced" : "Chưa đồng bộ";
   const normalized = iso.includes("T") ? iso : iso.replace(" ", "T") + "Z";
   const ts = Date.parse(normalized);
   if (Number.isNaN(ts)) return iso;
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return "Vừa xong";
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} phút trước`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} giờ trước`;
-  return `${Math.floor(diffSec / 86400)} ngày trước`;
+  if (diffSec < 60) return lang === "en" ? "Just now" : "Vừa xong";
+  if (diffSec < 3600) {
+    const mins = Math.floor(diffSec / 60);
+    return lang === "en" ? `${mins}m ago` : `${mins} phút trước`;
+  }
+  if (diffSec < 86400) {
+    const hrs = Math.floor(diffSec / 3600);
+    return lang === "en" ? `${hrs}h ago` : `${hrs} giờ trước`;
+  }
+  const days = Math.floor(diffSec / 86400);
+  return lang === "en" ? `${days}d ago` : `${days} ngày trước`;
 }

@@ -13,9 +13,9 @@ import {
 } from "lucide-react";
 import { AdminModal } from "../components/AdminModal";
 import { ThemeControls } from "../components/ThemeControls";
+import { UI_COPY, getSourceLabel, type Lang } from "../lib/i18n";
 import type { ColorMode } from "../lib/themes";
 import {
-  SOURCE_LABELS,
   formatBytes,
   formatRelativeTime,
   type AdminTool,
@@ -24,6 +24,8 @@ import {
 interface AdminPageProps {
   mode: ColorMode;
   onToggleMode: () => void;
+  lang: Lang;
+  onToggleLang: () => void;
   onGoHome: () => void;
 }
 
@@ -69,8 +71,11 @@ function canManualSync(tool: AdminTool): boolean {
 export function AdminPage({
   mode,
   onToggleMode,
+  lang,
+  onToggleLang,
   onGoHome,
 }: AdminPageProps) {
+  const t = UI_COPY[lang].admin;
   const [authChecked, setAuthChecked] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [password, setPassword] = useState("");
@@ -132,14 +137,14 @@ export function AdminPage({
         error?: string;
       };
       if (!res.ok || !data.authenticated) {
-        setLoginError(data.error || "Đăng nhập thất bại");
+        setLoginError(data.error || t.loginFailed);
         return;
       }
       setPassword("");
       setAuthenticated(true);
       await loadTools();
     } catch {
-      setLoginError("Không kết nối được máy chủ");
+      setLoginError(t.serverError);
     } finally {
       setLoggingIn(false);
     }
@@ -162,9 +167,9 @@ export function AdminPage({
         setTools((prev) =>
           prev.map((t) => (t.id === tool.id ? data.tool! : t))
         );
-        notify(`Đã đồng bộ ${tool.name} (${data.tool.version})`);
+        notify(t.syncedToast(tool.name, data.tool.version));
       } else {
-        notify(data.error || "Sync thất bại");
+        notify(data.error || t.syncFailed);
       }
     } finally {
       setSyncingId(null);
@@ -172,13 +177,13 @@ export function AdminPage({
   }
 
   async function handleDelete(tool: AdminTool) {
-    if (!window.confirm(`Xóa tool "${tool.name}" (/${tool.slug})?`)) return;
+    if (!window.confirm(t.confirmDelete(tool.name, tool.slug))) return;
     const res = await fetch(`/api/admin/tools/${tool.id}`, {
       method: "DELETE",
     });
     if (res.ok) {
-      setTools((prev) => prev.filter((t) => t.id !== tool.id));
-      notify(`Đã xóa ${tool.name}`);
+      setTools((prev) => prev.filter((tItem) => tItem.id !== tool.id));
+      notify(t.deletedToast(tool.name));
     }
   }
 
@@ -186,7 +191,7 @@ export function AdminPage({
     return (
       <div className="flex min-h-screen items-center justify-center text-xs text-[var(--text-secondary)]">
         <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--accent)]" />
-        Đang kiểm tra phiên đăng nhập...
+        {t.checkingSession}
       </div>
     );
   }
@@ -194,7 +199,12 @@ export function AdminPage({
   if (!authenticated) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-4">
-        <ThemeControls mode={mode} onToggleMode={onToggleMode} />
+        <ThemeControls
+          mode={mode}
+          onToggleMode={onToggleMode}
+          lang={lang}
+          onToggleLang={onToggleLang}
+        />
 
         <div
           className="w-full max-w-sm rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] p-6"
@@ -209,7 +219,7 @@ export function AdminPage({
                 Admin Console
               </h1>
               <p className="text-xs text-[var(--text-secondary)]">
-                Quản lý link tải &amp; R2 Storage
+                {t.subtitle}
               </p>
             </div>
           </div>
@@ -226,7 +236,7 @@ export function AdminPage({
                 className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)]"
               >
                 <Lock className="h-3.5 w-3.5 text-[var(--accent)]" />
-                Mật khẩu quản trị
+                {t.passwordLabel}
               </label>
               <input
                 id="admin-password"
@@ -235,7 +245,7 @@ export function AdminPage({
                 autoComplete="current-password"
                 required
                 autoFocus
-                placeholder="Nhập ADMIN_PASSWORD..."
+                placeholder={t.passwordPlaceholder}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-recessed)] px-3.5 py-2.5 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
@@ -247,7 +257,7 @@ export function AdminPage({
               className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--accent)] py-2.5 text-xs font-bold text-[var(--accent-fg)] transition-colors duration-150 hover:bg-[var(--accent-hover)] disabled:opacity-50"
             >
               {loggingIn && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              <span>Đăng nhập</span>
+              <span>{t.loginBtn}</span>
             </button>
           </form>
 
@@ -257,7 +267,7 @@ export function AdminPage({
             className="mt-4 flex w-full items-center justify-center gap-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Quay lại trang tải tool</span>
+            <span>{t.backToHome}</span>
           </button>
         </div>
       </div>
@@ -275,7 +285,12 @@ export function AdminPage({
             </span>
           </div>
           <div className="flex items-center gap-2">
-            <ThemeControls mode={mode} onToggleMode={onToggleMode} />
+            <ThemeControls
+              mode={mode}
+              onToggleMode={onToggleMode}
+              lang={lang}
+              onToggleLang={onToggleLang}
+            />
 
             <button
               type="button"
@@ -283,7 +298,7 @@ export function AdminPage({
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--border-strong)]"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Trang chủ</span>
+              <span className="hidden sm:inline">{t.homeBtn}</span>
             </button>
             <button
               type="button"
@@ -294,13 +309,13 @@ export function AdminPage({
               className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-bold text-[var(--accent-fg)] transition-colors duration-150 hover:bg-[var(--accent-hover)]"
             >
               <Plus className="h-3.5 w-3.5" />
-              <span>Thêm Tool</span>
+              <span>{t.addToolBtn}</span>
             </button>
             <button
               type="button"
               onClick={handleLogout}
-              title="Đăng xuất"
-              aria-label="Đăng xuất"
+              title={t.logoutTitle}
+              aria-label={t.logoutTitle}
               className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-secondary)] hover:text-[var(--status-danger)]"
             >
               <LogOut className="h-3.5 w-3.5" />
@@ -318,14 +333,14 @@ export function AdminPage({
             <table className="w-full text-left text-xs tabular-nums">
               <thead className="border-b border-[var(--border)] bg-[var(--bg-recessed)] text-[11px] uppercase tracking-wider text-[var(--text-secondary)]">
                 <tr>
-                  <th className="px-4 py-3">Slug</th>
-                  <th className="px-4 py-3">Tool</th>
-                  <th className="px-4 py-3">Nguồn</th>
-                  <th className="px-4 py-3">Phiên bản</th>
-                  <th className="px-4 py-3">Dung lượng</th>
-                  <th className="px-4 py-3">Lượt tải</th>
-                  <th className="px-4 py-3">Trạng thái</th>
-                  <th className="px-4 py-3 text-right">Thao tác</th>
+                  <th className="px-4 py-3">{t.colSlug}</th>
+                  <th className="px-4 py-3">{t.colTool}</th>
+                  <th className="px-4 py-3">{t.colSource}</th>
+                  <th className="px-4 py-3">{t.colVersion}</th>
+                  <th className="px-4 py-3">{t.colSize}</th>
+                  <th className="px-4 py-3">{t.colDownloads}</th>
+                  <th className="px-4 py-3">{t.colStatus}</th>
+                  <th className="px-4 py-3 text-right">{t.colActions}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border)]">
@@ -335,7 +350,7 @@ export function AdminPage({
                       colSpan={8}
                       className="px-4 py-10 text-center text-[var(--text-secondary)]"
                     >
-                      Đang tải...
+                      {t.loading}
                     </td>
                   </tr>
                 ) : tools.length === 0 ? (
@@ -344,7 +359,7 @@ export function AdminPage({
                       colSpan={8}
                       className="px-4 py-10 text-center text-[var(--text-secondary)]"
                     >
-                      Chưa có tool nào. Bấm "Thêm Tool" để tạo mới.
+                      {t.empty}
                     </td>
                   </tr>
                 ) : (
@@ -372,11 +387,11 @@ export function AdminPage({
                         </div>
                       </td>
                       <td className="px-4 py-3 text-[var(--text-secondary)]">
-                        <div>{SOURCE_LABELS[tool.source_type]}</div>
+                        <div>{getSourceLabel(tool.source_type, lang)}</div>
                         {(tool.source_type === "github_release" ||
                           Boolean(tool.synced_at)) && (
                           <div className="font-mono text-[10px] text-[var(--text-muted)]">
-                            {formatRelativeTime(tool.synced_at)}
+                            {formatRelativeTime(tool.synced_at, lang)}
                           </div>
                         )}
                       </td>
@@ -398,12 +413,12 @@ export function AdminPage({
                                 : "bg-[var(--bg-recessed)] text-[var(--text-muted)]"
                             }`}
                           >
-                            {tool.is_active ? "Public" : "Ẩn"}
+                            {tool.is_active ? t.statusPublic : t.statusHidden}
                           </span>
                           {tool.is_internal === 1 && (
                             <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
                               <Lock className="h-2.5 w-2.5" />
-                              Nội bộ · PIN
+                              {t.statusInternal}
                             </span>
                           )}
                         </div>
@@ -415,7 +430,7 @@ export function AdminPage({
                               type="button"
                               onClick={() => handleSync(tool)}
                               disabled={syncingId === tool.id}
-                              title="Đồng bộ bản mới nhất ngay"
+                              title={t.syncNowTitle}
                               className="rounded-md border border-[var(--border)] bg-[var(--bg-recessed)] p-1.5 text-[var(--accent)] hover:border-[var(--accent-border)]"
                             >
                               <RefreshCw
@@ -431,7 +446,7 @@ export function AdminPage({
                               setEditing(tool);
                               setModalOpen(true);
                             }}
-                            title="Sửa"
+                            title={t.editTitle}
                             className="rounded-md border border-[var(--border)] bg-[var(--bg-recessed)] p-1.5 text-[var(--text-primary)] hover:border-[var(--accent-border)]"
                           >
                             <Pencil className="h-3.5 w-3.5" />
@@ -439,7 +454,7 @@ export function AdminPage({
                           <button
                             type="button"
                             onClick={() => handleDelete(tool)}
-                            title="Xóa"
+                            title={t.deleteTitle}
                             className="rounded-md border border-[var(--border)] bg-[var(--bg-recessed)] p-1.5 text-[var(--status-danger)] hover:border-[var(--status-danger)]/50"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -466,7 +481,7 @@ export function AdminPage({
               : [saved, ...prev]
           );
           notify(
-            isEdit ? `Đã cập nhật ${saved.name}` : `Đã thêm ${saved.name}`
+            isEdit ? t.updatedToast(saved.name) : t.addedToast(saved.name)
           );
         }}
       />

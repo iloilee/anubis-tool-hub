@@ -1,4 +1,36 @@
+import type { Lang } from "./i18n";
+
 export type ColorMode = "dark" | "light";
+
+export const LANG_STORAGE_KEY = "toolhub_lang";
+
+export function getInitialLang(): Lang {
+  if (typeof window === "undefined") return "vi";
+  try {
+    const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
+    return saved === "en" ? "en" : "vi";
+  } catch {
+    return "vi";
+  }
+}
+
+export function saveLang(lang: Lang): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(LANG_STORAGE_KEY, lang);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function applyDocumentLang(lang: Lang): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.lang = lang;
+  document.title =
+    lang === "en"
+      ? "Anubis Tools | Fast Software & IT Toolkit Hub"
+      : "Anubis Tools | Kho Tải Nhanh Phần Mềm & Công Cụ IT";
+}
 
 export interface ThemeTokens {
   canvas: string;

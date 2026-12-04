@@ -18,8 +18,13 @@ import {
   type RateLimitState,
 } from "../worker/lib/auth";
 import { fetchAuthenticatedReleaseAsset, pickReleaseAsset } from "../worker/lib/github";
+import {
+  getCategoryLabel,
+  getSourceLabel,
+  getToolDescription,
+} from "../src/lib/i18n";
 import { groupToolsForDisplay } from "../src/lib/toolGroups";
-import type { PublicTool } from "../src/types";
+import { formatRelativeTime, type PublicTool } from "../src/types";
 import {
   detectWinBoxTrack,
   parseSha256File,
@@ -1373,5 +1378,33 @@ describe("security hardening helpers", () => {
     );
     const ghBatch = selectCronSyncBatch(ghList, 40, 20);
     expect(ghBatch).toHaveLength(20);
+  });
+});
+
+describe("frontend i18n helpers", () => {
+  it("translates category labels, source labels, relative time, and tool descriptions for VI/EN", () => {
+    expect(getCategoryLabel("all", "vi")).toBe("Tất cả");
+    expect(getCategoryLabel("all", "en")).toBe("All");
+    expect(getCategoryLabel("hardware", "en")).toBe("Hardware & Test");
+
+    expect(getSourceLabel("external", "vi")).toBe("Link ngoài");
+    expect(getSourceLabel("external", "en")).toBe("External Link");
+
+    expect(formatRelativeTime(null, "vi")).toBe("Chưa đồng bộ");
+    expect(formatRelativeTime(null, "en")).toBe("Not synced");
+
+    const twoMinsAgo = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+    expect(formatRelativeTime(twoMinsAgo, "vi")).toBe("2 phút trước");
+    expect(formatRelativeTime(twoMinsAgo, "en")).toBe("2m ago");
+
+    expect(getToolDescription("batchip", "Mô tả tiếng Việt", "vi")).toBe(
+      "Mô tả tiếng Việt"
+    );
+    expect(getToolDescription("batchip", "Mô tả tiếng Việt", "en")).toContain(
+      "BatchIP Server"
+    );
+    expect(getToolDescription("custom-unknown", "Fallback desc", "en")).toBe(
+      "Fallback desc"
+    );
   });
 });

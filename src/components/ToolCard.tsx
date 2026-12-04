@@ -12,8 +12,13 @@ import {
   Terminal,
 } from "lucide-react";
 import {
-  CATEGORY_LABELS,
-  SOURCE_LABELS,
+  UI_COPY,
+  getCategoryLabel,
+  getSourceLabel,
+  getToolDescription,
+  type Lang,
+} from "../lib/i18n";
+import {
   formatBytes,
   formatRelativeTime,
   type PublicTool,
@@ -26,6 +31,7 @@ interface ToolCardProps {
   groupTitle?: string;
   origin: string;
   displayHost: string;
+  lang: Lang;
   onNotify: (msg: string) => void;
   onRequestPinDownload?: (tool: PublicTool) => void;
 }
@@ -38,9 +44,11 @@ export function ToolCard({
   groupTitle,
   origin,
   displayHost,
+  lang,
   onNotify,
   onRequestPinDownload,
 }: ToolCardProps) {
+  const t = UI_COPY[lang].card;
   const variantList =
     variants && variants.length > 0
       ? variants
@@ -108,7 +116,7 @@ export function ToolCard({
         setCopiedKey((prev) => (prev === key ? null : prev));
       }, 1600);
     } catch {
-      onNotify("Không thể copy — hãy bôi đen và nhấn Ctrl+C");
+      onNotify(t.copyFail);
     }
   }
 
@@ -129,7 +137,7 @@ export function ToolCard({
             {hasMultipleVariants && primaryTabs.length > 1 && (
               <div
                 role="tablist"
-                aria-label={`Chọn phiên bản ${groupTitle || activeTool.name}`}
+                aria-label={t.chooseVersion(groupTitle || activeTool.name)}
                 className="inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--bg-recessed)] p-0.5"
               >
                 {primaryTabs.map((tab) => {
@@ -167,7 +175,7 @@ export function ToolCard({
             {subOptions.length > 1 && (
               <div
                 role="tablist"
-                aria-label={`Kiểu bộ cài ${activeVariant.tabLabel}`}
+                aria-label={t.installerType(activeVariant.tabLabel)}
                 className="inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--bg-recessed)] p-0.5"
               >
                 {subOptions.map((option) => {
@@ -216,22 +224,22 @@ export function ToolCard({
               {activeTool.source_type === "external" && (
                 <Link2 className="h-3 w-3" />
               )}
-              {SOURCE_LABELS[activeTool.source_type]}
+              {getSourceLabel(activeTool.source_type, lang)}
             </span>
             <span className="rounded-full border border-[var(--border)] bg-[var(--bg-recessed)] px-2.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
-              {CATEGORY_LABELS[activeTool.category] || activeTool.category}
+              {getCategoryLabel(activeTool.category, lang) || activeTool.category}
             </span>
             {activeTool.requires_pin && (
               <span className="inline-flex items-center gap-1 rounded-full border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
                 <Lock className="h-3 w-3" />
-                Nội bộ · PIN
+                {t.internalPin}
               </span>
             )}
           </div>
 
           {activeTool.description && (
             <p className="max-w-[68ch] text-[13px] leading-relaxed text-[var(--text-secondary)]">
-              {activeTool.description}
+              {getToolDescription(activeTool.slug, activeTool.description, lang)}
             </p>
           )}
 
@@ -241,13 +249,13 @@ export function ToolCard({
               {safeFilename}
             </span>
             <span>
-              Dung lượng:{" "}
+              {t.sizeLabel}{" "}
               <strong className="font-semibold text-[var(--text-primary)]">
                 {formatBytes(activeTool.file_size)}
               </strong>
             </span>
             <span>
-              Lượt tải:{" "}
+              {t.downloadsLabel}{" "}
               <strong className="font-semibold text-[var(--text-primary)]">
                 {activeTool.downloads}
               </strong>
@@ -255,7 +263,7 @@ export function ToolCard({
             {(activeTool.source_type === "github_release" ||
               Boolean(activeTool.synced_at)) && (
               <span className="text-[var(--text-muted)]">
-                Sync: {formatRelativeTime(activeTool.synced_at)}
+                {t.syncLabel} {formatRelativeTime(activeTool.synced_at, lang)}
               </span>
             )}
             {activeTool.sha256 && (
@@ -265,7 +273,7 @@ export function ToolCard({
                   copyText(
                     activeTool.sha256,
                     "sha",
-                    "Đã copy mã kiểm tra SHA-256"
+                    t.shaCopied
                   )
                 }
                 title={`SHA-256: ${activeTool.sha256}`}
@@ -292,7 +300,9 @@ export function ToolCard({
                 className="inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-bold text-[var(--accent-fg)] transition-colors duration-150 hover:bg-[var(--accent-hover)]"
               >
                 <Lock className="h-3.5 w-3.5" />
-                <span>Tải xuống ({formatBytes(activeTool.file_size)})</span>
+                <span>
+                  {t.download} ({formatBytes(activeTool.file_size)})
+                </span>
               </button>
             ) : (
               <a
@@ -300,7 +310,9 @@ export function ToolCard({
                 className="inline-flex items-center justify-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-bold text-[var(--accent-fg)] transition-colors duration-150 hover:bg-[var(--accent-hover)]"
               >
                 <Download className="h-3.5 w-3.5" />
-                <span>Tải xuống ({formatBytes(activeTool.file_size)})</span>
+                <span>
+                  {t.download} ({formatBytes(activeTool.file_size)})
+                </span>
               </a>
             )}
 
@@ -309,8 +321,8 @@ export function ToolCard({
                 href={activeTool.release_page_url}
                 target="_blank"
                 rel="noopener noreferrer"
-                title="Mở trang Release / Nguồn"
-                aria-label="Mở trang Release / Nguồn"
+                title={t.openRelease}
+                aria-label={t.openRelease}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--bg-recessed)] text-[var(--text-secondary)] transition-colors duration-150 hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
@@ -321,10 +333,10 @@ export function ToolCard({
           <button
             type="button"
             onClick={() =>
-              copyText(shortUrl, "link", `Đã copy short-link: ${shortDisplay}`)
+              copyText(shortUrl, "link", t.copyShortLinkToast(shortDisplay))
             }
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-recessed)] px-3 py-1.5 font-mono text-[11px] font-medium text-[var(--text-primary)] transition-colors duration-150 hover:border-[var(--accent-border)]"
-            title={`Click để copy ${shortUrl}`}
+            title={t.copyShortLinkTitle(shortUrl)}
           >
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--status-ok)]" />
             <span>{shortDisplay}</span>
@@ -376,7 +388,7 @@ export function ToolCard({
             copyText(
               activeCmd,
               "cmd",
-              `Đã copy lệnh ${cmdMode === "curl" ? "curl.exe" : "PowerShell"}`
+              t.copyCmdToast(cmdMode)
             )
           }
           className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-3 py-1.5 text-[11px] font-semibold text-[var(--text-primary)] transition-colors duration-150 hover:border-[var(--accent-border)]"
@@ -384,12 +396,12 @@ export function ToolCard({
           {copiedKey === "cmd" ? (
             <>
               <Check className="h-3.5 w-3.5 text-[var(--status-ok)]" />
-              <span>Đã copy</span>
+              <span>{t.copied}</span>
             </>
           ) : (
             <>
               <Copy className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-              <span>Copy lệnh</span>
+              <span>{t.copyCmd}</span>
             </>
           )}
         </button>

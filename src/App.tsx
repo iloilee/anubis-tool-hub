@@ -1,7 +1,11 @@
 import { useEffect, useState } from "react";
+import type { Lang } from "./lib/i18n";
 import {
+  applyDocumentLang,
   applyTheme,
+  getInitialLang,
   getInitialMode,
+  saveLang,
   saveMode,
   type ColorMode,
 } from "./lib/themes";
@@ -16,11 +20,17 @@ function getRoute(): "home" | "admin" {
 export function App() {
   const [route, setRoute] = useState<"home" | "admin">(getRoute);
   const [mode, setMode] = useState<ColorMode>(() => getInitialMode());
+  const [lang, setLang] = useState<Lang>(() => getInitialLang());
 
   useEffect(() => {
     applyTheme(mode);
     saveMode(mode);
   }, [mode]);
+
+  useEffect(() => {
+    applyDocumentLang(lang);
+    saveLang(lang);
+  }, [lang]);
 
   useEffect(() => {
     const onPopState = () => setRoute(getRoute());
@@ -40,11 +50,17 @@ export function App() {
     setMode((prev) => (prev === "dark" ? "light" : "dark"));
   }
 
+  function handleToggleLang() {
+    setLang((prev) => (prev === "vi" ? "en" : "vi"));
+  }
+
   if (route === "admin") {
     return (
       <AdminPage
         mode={mode}
         onToggleMode={handleToggleMode}
+        lang={lang}
+        onToggleLang={handleToggleLang}
         onGoHome={() => navigate("home")}
       />
     );
@@ -54,6 +70,8 @@ export function App() {
     <HomePage
       mode={mode}
       onToggleMode={handleToggleMode}
+      lang={lang}
+      onToggleLang={handleToggleLang}
       onGoAdmin={() => navigate("admin")}
     />
   );

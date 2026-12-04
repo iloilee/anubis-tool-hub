@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Lock, Search, Shield, Terminal, X } from "lucide-react";
 import { ThemeControls } from "../components/ThemeControls";
 import { ToolCard } from "../components/ToolCard";
+import { UI_COPY, getCategoryLabel, type Lang } from "../lib/i18n";
 import { groupToolsForDisplay } from "../lib/toolGroups";
 import type { ColorMode } from "../lib/themes";
 import {
@@ -13,14 +14,19 @@ import {
 interface HomePageProps {
   mode: ColorMode;
   onToggleMode: () => void;
+  lang: Lang;
+  onToggleLang: () => void;
   onGoAdmin: () => void;
 }
 
 export function HomePage({
   mode,
   onToggleMode,
+  lang,
+  onToggleLang,
   onGoAdmin,
 }: HomePageProps) {
+  const t = UI_COPY[lang].home;
   const [tools, setTools] = useState<PublicTool[]>([]);
   const [domain, setDomain] = useState<string>("tool.anubis.id.vn");
   const [loading, setLoading] = useState(true);
@@ -66,9 +72,8 @@ export function HomePage({
       }
     } catch {
       if (isActive()) {
-        const msg = "Không tải được danh sách tool từ máy chủ";
-        setLoadError(msg);
-        setToast(msg);
+        setLoadError(t.loadError);
+        setToast(t.loadError);
       }
     } finally {
       if (isActive()) setLoading(false);
@@ -128,7 +133,7 @@ export function HomePage({
     e.preventDefault();
     if (!pinTool) return;
     if (!/^\d{6}$/.test(pinValue)) {
-      setPinError("Vui lòng nhập đủ 6 chữ số PIN");
+      setPinError(t.pinInvalidFormat);
       return;
     }
 
@@ -146,7 +151,7 @@ export function HomePage({
         error?: string;
       };
       if (!res.ok || !data.ok || !data.token) {
-        setPinError(data.error || "Mã PIN 6 số không đúng");
+        setPinError(data.error || t.pinWrongDefault);
         return;
       }
 
@@ -156,13 +161,13 @@ export function HomePage({
       setPinTool(null);
       setPinValue("");
       setPinError(null);
-      notify(`Đang tải ${targetName}...`);
+      notify(t.downloadingToast(targetName));
 
       window.location.assign(
         `/d/${targetSlug}?t=${encodeURIComponent(data.token)}`
       );
     } catch {
-      setPinError("Lỗi kết nối máy chủ khi xác thực PIN");
+      setPinError(t.pinNetworkError);
     } finally {
       setPinSubmitting(false);
     }
@@ -232,14 +237,14 @@ export function HomePage({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Tìm tool hoặc gõ slug..."
+              placeholder={t.searchPlaceholder}
               className="w-full bg-transparent text-xs text-[var(--text-primary)] placeholder-[var(--text-muted)] outline-none"
             />
             {query ? (
               <button
                 type="button"
                 onClick={() => setQuery("")}
-                aria-label="Xóa tìm kiếm"
+                aria-label={t.clearSearchAria}
                 className="text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               >
                 <X className="h-3.5 w-3.5" />
@@ -252,7 +257,12 @@ export function HomePage({
           </label>
 
           <div className="flex shrink-0 items-center gap-2">
-            <ThemeControls mode={mode} onToggleMode={onToggleMode} />
+            <ThemeControls
+              mode={mode}
+              onToggleMode={onToggleMode}
+              lang={lang}
+              onToggleLang={onToggleLang}
+            />
 
             <button
               type="button"
@@ -260,7 +270,7 @@ export function HomePage({
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] transition-colors duration-150 hover:border-[var(--accent-border)]"
             >
               <Shield className="h-3.5 w-3.5 text-[var(--accent)]" />
-              <span>Admin</span>
+              <span>{t.adminBtn}</span>
             </button>
           </div>
         </div>
@@ -272,33 +282,37 @@ export function HomePage({
         <section className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)] sm:text-[28px]">
-              Kho Tải Tool Nhanh
+              {t.heroTitle}
             </h1>
             <p className="mt-1.5 max-w-[65ch] text-sm text-[var(--text-secondary)]">
-              Tải thẳng qua short-link{" "}
+              {t.heroPrefix}{" "}
               <code className="rounded border border-[var(--border)] bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-xs text-[var(--accent)]">
                 {displayHost}/&lt;slug&gt;
               </code>{" "}
-              hoặc copy lệnh Terminal 1 dòng để kéo về trực tiếp trên máy.
+              {t.heroSuffix}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 font-mono text-xs text-[var(--text-secondary)] tabular-nums">
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-full bg-[var(--status-ok)]" />
-              Edge Online
+              {t.edgeOnline}
             </span>
             <span className="text-[var(--border-strong)]">·</span>
-            <span>{allDisplayEntries.length} tools</span>
+            <span>
+              {allDisplayEntries.length} {t.toolsSuffix}
+            </span>
             <span className="text-[var(--border-strong)]">·</span>
-            <span>{totalDownloads} lượt tải</span>
+            <span>
+              {totalDownloads} {t.downloadsSuffix}
+            </span>
           </div>
         </section>
 
         {/* Underline Category Filter Tabs */}
         <div className="border-b border-[var(--border)]">
           <nav
-            aria-label="Danh mục tool"
+            aria-label={t.categoryNavAria}
             className="-mb-px flex items-center gap-1 overflow-x-auto"
           >
             {(Object.keys(CATEGORY_LABELS) as Array<"all" | ToolCategory>).map(
@@ -315,7 +329,7 @@ export function HomePage({
                         : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                     }`}
                   >
-                    <span>{CATEGORY_LABELS[cat]}</span>
+                    <span>{getCategoryLabel(cat, lang)}</span>
                     <span className="ml-1 font-mono text-[11px] tabular-nums opacity-75">
                       ({categoryCounts[cat]})
                     </span>
@@ -327,7 +341,7 @@ export function HomePage({
         </div>
 
         {/* Tool Registry List */}
-        <section aria-label="Danh sách công cụ">
+        <section aria-label={t.toolsSectionAria}>
           {loading ? (
             <div className="space-y-3">
               {[0, 1].map((idx) => (
@@ -343,23 +357,23 @@ export function HomePage({
                 {loadError}
               </p>
               <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                Kết nối tới máy chủ tạm thời gián đoạn. Vui lòng thử tải lại danh sách.
+                {t.loadErrorHint}
               </p>
               <button
                 type="button"
                 onClick={() => void fetchToolsList()}
                 className="mt-4 rounded-lg bg-[var(--accent)] px-4 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)]"
               >
-                Thử lại
+                {t.retry}
               </button>
             </div>
           ) : filteredTools.length === 0 ? (
             <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] px-6 py-12 text-center">
               <p className="text-sm font-semibold text-[var(--text-primary)]">
-                Không tìm thấy tool nào khớp với bộ lọc hiện tại
+                {t.emptyTitle}
               </p>
               <p className="mt-1 text-xs text-[var(--text-secondary)]">
-                Xóa từ khóa tìm kiếm hoặc mở trang Admin để thêm tool mới vào hệ thống.
+                {t.emptyHint}
               </p>
               {(query || category !== "all") && (
                 <button
@@ -370,7 +384,7 @@ export function HomePage({
                   }}
                   className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--bg-recessed)] px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent-border)]"
                 >
-                  Đặt lại bộ lọc
+                  {t.resetFilter}
                 </button>
               )}
             </div>
@@ -384,6 +398,7 @@ export function HomePage({
                   groupTitle={entry.groupTitle}
                   origin={origin}
                   displayHost={displayHost}
+                  lang={lang}
                   onNotify={notify}
                   onRequestPinDownload={openPinModal}
                 />
@@ -426,7 +441,7 @@ export function HomePage({
                     id="pin-dialog-title"
                     className="text-sm font-bold text-[var(--text-primary)]"
                   >
-                    Nhập mã PIN 6 số
+                    {t.pinTitle}
                   </h2>
                   <p className="text-xs text-[var(--text-secondary)]">
                     {pinTool.name}
@@ -436,7 +451,7 @@ export function HomePage({
               <button
                 type="button"
                 onClick={closePinModal}
-                aria-label="Đóng"
+                aria-label={t.closeAria}
                 className="rounded-md p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               >
                 <X className="h-4 w-4" />
@@ -449,7 +464,7 @@ export function HomePage({
                   htmlFor="tool-pin-input"
                   className="block text-xs font-medium text-[var(--text-secondary)]"
                 >
-                  Nhập mã PIN 6 số nội bộ để mở khóa tải xuống
+                  {t.pinLabel}
                 </label>
                 <input
                   id="tool-pin-input"
@@ -482,14 +497,14 @@ export function HomePage({
                   disabled={pinSubmitting}
                   className="rounded-lg border border-[var(--border)] bg-[var(--bg-recessed)] px-3.5 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-50"
                 >
-                  Hủy
+                  {t.cancel}
                 </button>
                 <button
                   type="submit"
                   disabled={pinSubmitting || pinValue.length !== 6}
                   className="rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-bold text-[var(--accent-fg)] transition-colors duration-150 hover:bg-[var(--accent-hover)] disabled:opacity-50"
                 >
-                  {pinSubmitting ? "Đang xác thực..." : "Xác nhận & Tải xuống"}
+                  {pinSubmitting ? t.pinVerifying : t.pinSubmit}
                 </button>
               </div>
             </form>
